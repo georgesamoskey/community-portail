@@ -1,533 +1,198 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
+/** `EditProfileScreen` (app Android). */
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/context";
-import { TopAppBar } from "@/components/mobile/top-app-bar";
-import { bffFetch, BffError } from "@/lib/bff-fetch";
+import { bffApi } from "@/lib/bff";
 import { useAction } from "@/lib/use-action";
-import { useBff } from "@/lib/use-bff";
+import { useProfile } from "@/lib/use-profile";
 import { captureMyPlace } from "@/lib/save-my-place";
-import {
-  Alert,
-  Btn,
-  Field,
-  inputClass,
-  Panel,
-} from "@/lib/ui";
-import {
-  SessionLockSettings,
-  WebPushSettings,
-} from "@/components/security-gates";
-import Link from "next/link";
+import { copyToClipboard } from "@/lib/africa-share";
+import { pushToast } from "@/components/native-ux";
+import { MemberAvatar } from "@/components/member-avatar";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
+import { CardSkeletons, SectionHeader } from "@/components/mobile/material";
+import { MButton, MField, buttonClass } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
 
-type Profile = Record<string, unknown>;
-
-type NotifChannels = {
-  email?: boolean;
-  sms?: boolean;
-  push?: boolean;
-  inApp?: boolean;
+/** Anciennes ancres de cet écran, devenues des écrans à part. */
+const MOVED: Record<string, string> = {
+  "#phone": "/app/profile/phone",
+  "#kyc": "/app/profile/kyc",
+  "#alerts": "/app/profile/alerts",
 };
 
-const PROFILE_PATHS = ["/users/me", "/users/profile", "/auth/me"];
-
-export default function ProfilePage() {
+export default function EditProfilePage() {
   const { t } = useI18n();
-  const { data: session } = useSession();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [source, setSource] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+  const { profile, loading, error, reload } = useProfile();
   const action = useAction();
-
-  const prefs = useBff<Record<string, unknown>>("/users/preferences");
-  const notifSettings = useBff<Record<string, unknown>>(
-    "/notifications/settings",
-  );
-  const engagement = useBff<Record<string, unknown>>("/engagement/me");
-
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [bio, setBio] = useState("");
   const [location, setLocation] = useState("");
-  const [geoCountry, setGeoCountry] = useState<string | null>(null);
-  const [phoneCode, setPhoneCode] = useState("");
-  const [channels, setChannels] = useState<NotifChannels>({
-    email: true,
-    push: true,
-    inApp: true,
-    sms: false,
-  });
-  const [dnd, setDnd] = useState(false);
-  const [digestDaily, setDigestDaily] = useState(false);
-  const [digestWeekly, setDigestWeekly] = useState(false);
+  const [country, setCountry] = useState<string | null>(null);
+  const filled = useRef(false);
 
   useEffect(() => {
-    const data = notifSettings.data;
-    if (!data) return;
-    const ch = (data.channelPreferences ?? {}) as NotifChannels;
-    setChannels({
-      email: ch.email !== false,
-      sms: Boolean(ch.sms),
-      push: ch.push !== false,
-      inApp: ch.inApp !== false,
-    });
-    setDnd(Boolean(data.doNotDisturb));
-    const dig = (data.digestPreferences ?? {}) as {
-      daily?: boolean;
-      weekly?: boolean;
-    };
-    setDigestDaily(Boolean(dig.daily));
-    setDigestWeekly(Boolean(dig.weekly));
-  }, [notifSettings.data]);
+    const moved = MOVED[window.location.hash];
+    if (moved) router.replace(moved);
+  }, [router]);
 
-  const loadProfile = async () => {
-    setLoading(true);
-    setError(null);
-    for (const path of PROFILE_PATHS) {
-      try {
-        const data = await bffFetch<Profile>(path);
-        setProfile(data);
-        setSource(path);
-        const nested =
-          typeof data.profile === "object" && data.profile
-            ? (data.profile as Record<string, unknown>)
-            : {};
-        setFirstName(String(data.firstName ?? nested.firstName ?? ""));
-        setLastName(String(data.lastName ?? nested.lastName ?? ""));
-        setEmail(String(data.email ?? ""));
-        setBio(String(nested.bio ?? data.bio ?? ""));
-        setLocation(String(nested.location ?? data.location ?? ""));
-        setLoading(false);
-        return;
-      } catch (e) {
-        if (e instanceof BffError && (e.status === 404 || e.status === 403)) {
-          continue;
-        }
-        if (e instanceof BffError && e.status === 401) {
-          setError(e.message);
-          setLoading(false);
-          return;
-        }
-      }
-    }
-    setProfile(null);
-    setSource(null);
-    setLoading(false);
-  };
-
+  // Rempli une seule fois : un rechargement ne doit pas effacer la saisie.
   useEffect(() => {
-    void loadProfile();
-  }, []);
+    if (!profile || filled.current) return;
+    filled.current = true;
+    setFirstName(profile.firstName ?? profile.profile?.firstName ?? "");
+    setLastName(profile.lastName ?? profile.profile?.lastName ?? "");
+    setEmail(profile.email ?? "");
+    setBio(profile.profile?.bio ?? profile.bio ?? "");
+    setLocation(profile.profile?.location ?? profile.location ?? "");
+  }, [profile]);
 
-  const fillFromHere = () =>
-    void action.run(async () => {
-      const place = await captureMyPlace();
-      if (!place?.city) throw new Error(t("native.geoDenied"));
-      setLocation(place.city);
-      if (place.country) setGeoCountry(place.country);
-      return place.city;
-    }, { success: t("native.geoOk") });
-
-  const saveProfile = () =>
+  const save = () =>
     void action.mutate(
       "/users/profile",
       {
         method: "PUT",
         body: JSON.stringify({
-          firstName: firstName || undefined,
-          lastName: lastName || undefined,
-          email: email || undefined,
+          firstName: firstName.trim() || undefined,
+          lastName: lastName.trim() || undefined,
+          email: email.trim() || undefined,
           profile: {
-            bio: bio || undefined,
-            location: location || undefined,
-            country: geoCountry || undefined,
+            bio: bio.trim() || undefined,
+            location: location.trim() || undefined,
+            country: country || undefined,
           },
         }),
       },
-      {
-        success: t("profile.updated"),
-        onDone: () => void loadProfile(),
-      },
+      { success: t("profile.updated"), onDone: () => void reload() },
     );
 
-  const savePrefs = () => {
-    void action.mutate(
-      "/users/preferences",
-      {
-        method: "PUT",
-        body: JSON.stringify(prefs.data ?? {}),
+  const locate = () =>
+    void action.run(
+      async () => {
+        const place = await captureMyPlace();
+        if (!place?.city) throw new Error(t("m.parity_d_geo_denied"));
+        setLocation(place.city);
+        if (place.country) setCountry(place.country);
       },
-      {
-        success: t("profile.prefsSaved"),
-        onDone: () => void prefs.refresh(),
-      },
-    );
-  };
-
-  // Le menu du profil vise une section (`#phone`, `#kyc`, `#alerts`) qui
-  // n'existe qu'après le chargement du compte.
-  useEffect(() => {
-    const target = window.location.hash.slice(1);
-    if (!target) return;
-    const timer = window.setTimeout(
-      () => document.getElementById(target)?.scrollIntoView(),
-      900,
-    );
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  const saveNotif = () => {
-    void action.mutate(
-      "/notifications/settings",
-      {
-        method: "PUT",
-        body: JSON.stringify({
-          channelPreferences: channels,
-          doNotDisturb: dnd,
-          digestPreferences: {
-            daily: digestDaily,
-            weekly: digestWeekly,
-          },
-        }),
-      },
-      {
-        success: t("profile.notifSaved"),
-        onDone: () => void notifSettings.refresh(),
-      },
-    );
-  };
-
-  const sendPhoneOtp = () =>
-    void action.mutate(
-      "/users/profile/phone/send-verification",
-      { method: "POST" },
-      { success: t("profile.otpSent") },
-    );
-
-  const verifyPhone = () =>
-    void action.mutate(
-      "/users/profile/phone/verify",
-      { method: "POST", body: JSON.stringify({ code: phoneCode }) },
-      { success: t("profile.phoneVerified"), onDone: () => void loadProfile() },
+      { success: t("m.parity_d_geo_ok") },
     );
 
   const uploadAvatar = (file: File) => {
-    const fd = new FormData();
-    fd.append("avatar", file);
+    const form = new FormData();
+    form.append("avatar", file);
     void action.run(
       async () => {
-        const { bffApi } = await import("@/lib/bff");
         const res = await fetch(bffApi("/users/profile/avatar"), {
           method: "POST",
           credentials: "include",
-          body: fd,
+          body: form,
         });
-        if (!res.ok) {
-          const body = await res.text();
-          throw new Error(body || `HTTP ${res.status}`);
-        }
-        return res.json();
+        if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
       },
-      { success: t("profile.avatarOk"), onDone: () => void loadProfile() },
+      { success: t("profile.avatarOk"), onDone: () => void reload() },
     );
   };
 
-  const roles = session?.user?.roles ?? [];
+  const copyId = async (id: string) => {
+    if (await copyToClipboard(id)) pushToast(t("m.profile_user_id_copied"), "ok");
+  };
+
+  const name = `${firstName} ${lastName}`.trim();
+  const phone = profile?.phone ?? profile?.phoneNumber ?? "";
 
   return (
-    <div className="space-y-6">
-      <TopAppBar
-        title={t("m.profile_edit_title")}
-        back="/app/profile"
-        actions={
-          <button type="button" aria-label={t("common.refresh")} onClick={() => void loadProfile()} className="inline-flex h-12 w-12 items-center justify-center text-xl">
-            ↻
-          </button>
-        }
-      />
+    <div className="mx-auto max-w-2xl space-y-3">
+      <TopAppBar title={t("m.profile_edit_title")} back="/app/profile" />
 
-      {(action.error || action.success) && (
-        <Alert tone={action.error ? "rose" : "teal"}>
-          {action.error ?? action.success}
-        </Alert>
-      )}
-      {loading && (
-        <p className="text-sm text-brand-700/60">{t("common.loading")}</p>
-      )}
-      {error && <Alert tone="rose">{error}</Alert>}
+      {loading ? <CardSkeletons /> : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
 
-      {!loading && !error && !profile && (
-        <Alert>{t("profile.noData")}</Alert>
-      )}
-
-      {profile && (
-        <Panel title={t("profile.identity")} id="phone" className="scroll-mt-20">
-          {source && (
-            <p className="mb-3 text-xs uppercase tracking-wide text-brand-500">
-              {t("profile.source")} {source}
-            </p>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label={t("profile.firstName")}>
-              <input
-                className={inputClass}
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-              />
-            </Field>
-            <Field label={t("profile.lastName")}>
-              <input
-                className={inputClass}
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-              />
-            </Field>
-            <Field label={t("common.email")}>
-              <input
-                className={inputClass}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </Field>
-            <Field label={t("profile.phoneReadonly")}>
-              <input
-                className={inputClass}
-                readOnly
-                value={String(profile.phone ?? profile.phoneNumber ?? "—")}
-              />
-            </Field>
-            <Field label={t("profile.bio")}>
-              <input
-                className={inputClass}
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-              />
-            </Field>
-            <Field label={t("profile.location")}>
-              <input
-                className={inputClass}
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-              />
-            </Field>
-            <p className="text-xs text-ink-mute sm:col-span-2">{t("profile.locationHint")}</p>
-            <Btn type="button" variant="secondary" disabled={action.busy} onClick={fillFromHere}>
-              {t("profile.useMyLocation")}
-            </Btn>
-          </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Btn disabled={action.busy} onClick={saveProfile}>
-              {t("common.save")}
-            </Btn>
-            <label className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-ink/[0.1] bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:bg-brand-50">
-              {t("profile.changeAvatar")}
+      {profile ? (
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <div className="flex flex-col items-center gap-2 pt-2">
+            <MemberAvatar
+              name={name || "?"}
+              avatarUrl={profile.avatar ?? profile.profile?.avatar}
+              size="lg"
+              className="!h-24 !w-24 !text-2xl"
+            />
+            <label className={`${buttonClass("text")} cursor-pointer`}>
+              {t("m.profile_edit_change_photo")}
               <input
                 type="file"
                 accept="image/*"
-                className="hidden"
+                className="sr-only"
+                disabled={action.busy}
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) uploadAvatar(f);
+                  const file = e.target.files?.[0];
+                  if (file) uploadAvatar(file);
                   e.target.value = "";
                 }}
               />
             </label>
           </div>
-          <div className="mt-6 grid gap-3 border-t border-brand-100 pt-4 sm:grid-cols-[1fr_auto_auto]">
-            <Field label={t("profile.otpCode")}>
-              <input
-                className={inputClass}
-                value={phoneCode}
-                onChange={(e) => setPhoneCode(e.target.value)}
-                placeholder="123456"
-              />
-            </Field>
-            <Btn
-              variant="secondary"
-              className="self-end"
-              onClick={sendPhoneOtp}
-            >
-              {t("profile.sendOtp")}
-            </Btn>
-            <Btn className="self-end" onClick={verifyPhone}>
-              {t("profile.verify")}
-            </Btn>
-          </div>
-          <p className="mt-4 text-xs text-brand-600">
-            {t("profile.roles")}{" "}
-            {roles.length ? roles.join(", ") : "—"}
-          </p>
-        </Panel>
-      )}
 
-      <Panel title={t("profile.notifSettings")} id="alerts" className="scroll-mt-20">
-        {notifSettings.loading && (
-          <p className="text-sm text-brand-600">{t("common.loading")}</p>
-        )}
-        {notifSettings.error && <Alert>{notifSettings.error}</Alert>}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(
-            [
-              ["email", t("common.email")],
-              ["push", "Push"],
-              ["inApp", t("nav.notifications")],
-              ["sms", "SMS"],
-            ] as const
-          ).map(([key, label]) => (
-            <label
-              key={key}
-              className="flex items-center justify-between rounded-xl border border-ink/[0.06] px-3 py-2.5 text-sm font-semibold"
-            >
-              {label}
-              <input
-                type="checkbox"
-                checked={Boolean(channels[key])}
-                onChange={(e) =>
-                  setChannels((c) => ({ ...c, [key]: e.target.checked }))
-                }
-              />
-            </label>
-          ))}
-          <label className="flex items-center justify-between rounded-xl border border-ink/[0.06] px-3 py-2.5 text-sm font-semibold sm:col-span-2">
-            {t("profile.dnd")}
-            <input
-              type="checkbox"
-              checked={dnd}
-              onChange={(e) => setDnd(e.target.checked)}
-            />
-          </label>
-          <label className="flex items-center justify-between rounded-xl border border-ink/[0.06] px-3 py-2.5 text-sm font-semibold">
-            {t("profile.digestDaily")}
-            <input
-              type="checkbox"
-              checked={digestDaily}
-              onChange={(e) => setDigestDaily(e.target.checked)}
-            />
-          </label>
-          <label className="flex items-center justify-between rounded-xl border border-ink/[0.06] px-3 py-2.5 text-sm font-semibold">
-            {t("profile.digestWeekly")}
-            <input
-              type="checkbox"
-              checked={digestWeekly}
-              onChange={(e) => setDigestWeekly(e.target.checked)}
-            />
-          </label>
-        </div>
-        <Btn className="mt-4" onClick={saveNotif}>
-          {t("profile.saveNotif")}
-        </Btn>
-      </Panel>
+          <SectionHeader title={t("m.profile_edit_section_personal")} />
+          <MField label={t("m.profile_edit_first_name")}>
+            <input className="m-input" autoComplete="given-name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+          </MField>
+          <MField label={t("m.profile_edit_last_name")}>
+            <input className="m-input" autoComplete="family-name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+          </MField>
 
-      <Panel title={t("security.pushTitle")}>
-        <WebPushSettings />
-      </Panel>
+          <SectionHeader title={t("m.profile_edit_section_contact")} />
+          <MField label={t("m.profile_edit_email")} hint={t("m.profile_edit_email_optional")}>
+            <input className="m-input" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </MField>
+          <MField label={t("m.profile_edit_phone_label")} hint={t("m.profile_edit_phone_hint")}>
+            <input className="m-input opacity-70" readOnly value={phone} />
+          </MField>
 
-      <Panel title={t("security.lockTitle")}>
-        <SessionLockSettings />
-      </Panel>
+          <SectionHeader title={t("m.profile_edit_section_about")} />
+          <MField label={t("m.profile_edit_bio")}>
+            <textarea className="m-input min-h-24" placeholder={t("m.profile_edit_bio_hint")} value={bio} onChange={(e) => setBio(e.target.value)} />
+          </MField>
+          <MField label={t("m.profile_edit_location")}>
+            <input className="m-input" value={location} onChange={(e) => setLocation(e.target.value)} />
+          </MField>
+          <MButton variant="text" disabled={action.busy} onClick={locate}>
+            {t("m.parity_d_use_my_location")}
+          </MButton>
 
-      <Panel title={t("profile.prefs")}>
-        {prefs.loading && (
-          <p className="text-sm text-brand-600">{t("common.loading")}</p>
-        )}
-        {prefs.error && <Alert>{prefs.error}</Alert>}
-        {prefs.data ? (
-          <div className="space-y-2 text-sm text-ink-mute">
-            <p>{t("profile.prefsHint")}</p>
-            <Btn variant="secondary" onClick={savePrefs}>
-              {t("profile.savePrefs")}
-            </Btn>
-          </div>
-        ) : null}
-      </Panel>
+          {profile.id ? (
+            <>
+              <SectionHeader title={t("m.profile_edit_section_account_id")} />
+              <div className="m-card flex items-center gap-2 py-2 pl-4 pr-2">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-mono text-sm text-ink">{profile.id}</span>
+                  <span className="block text-xs text-ink-mute">{t("m.profile_user_id_hint")}</span>
+                </span>
+                <MButton variant="text" onClick={() => void copyId(profile.id!)}>
+                  {t("m.invitation_action_copy")}
+                </MButton>
+              </div>
+            </>
+          ) : null}
 
-      <Panel title={t("profile.kycTitle")} id="kyc" className="scroll-mt-20">
-        <p className="mb-2 text-sm text-ink-mute">
-          {t("profile.kycHint")}{" "}
-          <strong>{String(profile?.kycStatus ?? "none")}</strong>
-        </p>
-        {String(profile?.kycStatus ?? "none") !== "verified" &&
-          String(profile?.kycStatus ?? "none") !== "pending" && (
-          <div className="space-y-2">
-            <Field label={t("profile.kycFullName")}>
-              <input
-                className={inputClass}
-                id="kyc-full-name"
-                defaultValue={`${firstName} ${lastName}`.trim()}
-              />
-            </Field>
-            <Field label={t("profile.kycId")}>
-              <input className={inputClass} id="kyc-id-number" />
-            </Field>
-            <Btn
-              onClick={() =>
-                void action.run(async () => {
-                  const fullName = (
-                    document.getElementById("kyc-full-name") as HTMLInputElement
-                  )?.value;
-                  const idNumber = (
-                    document.getElementById("kyc-id-number") as HTMLInputElement
-                  )?.value;
-                  await bffFetch("/users/me/kyc", {
-                    method: "POST",
-                    body: JSON.stringify({ fullName, idNumber }),
-                  });
-                  const me = await bffFetch<Profile>("/users/me");
-                  setProfile(me);
-                })
-              }
-            >
-              {t("profile.kycSubmit")}
-            </Btn>
-          </div>
-        )}
-        {String(profile?.kycStatus) === "pending" ? (
-          <Alert tone="amber">{t("profile.kycPending")}</Alert>
-        ) : null}
-      </Panel>
-
-      <Panel title={t("profile.engagement")}>
-        {engagement.loading && (
-          <p className="text-sm text-brand-600">{t("common.loading")}</p>
-        )}
-        {engagement.error && (
-          <p className="text-sm text-brand-600">
-            {t("profile.unavailable", { error: engagement.error })}
-          </p>
-        )}
-        {engagement.data && (
-          <div className="flex flex-wrap gap-3 text-sm">
-            <span className="rounded-xl bg-mint-50 px-3 py-1.5 font-semibold text-mint-800">
-              {t("home.levelPts", {
-                level: String(
-                  (engagement.data as { level?: number }).level ?? "—",
-                ),
-                pts: String(
-                  (engagement.data as { totalPoints?: number }).totalPoints ??
-                    "—",
-                ),
-              })}
-            </span>
-            <span className="rounded-xl bg-brand-50 px-3 py-1.5 font-semibold text-brand-800">
-              {t("home.streakDays", {
-                n: String(
-                  (engagement.data as { currentStreak?: number })
-                    .currentStreak ?? 0,
-                ),
-              })}
-            </span>
-            <Link
-              href="/app/referral"
-              className="text-sm font-semibold text-brand-600"
-            >
-              {t("nav.referral")} →
-            </Link>
-          </div>
-        )}
-      </Panel>
+          {action.error ? <Notice tone="error">{action.error}</Notice> : null}
+          {action.success && action.success !== "OK" ? <Notice tone="ok">{action.success}</Notice> : null}
+          <MButton type="submit" className="w-full" disabled={action.busy}>
+            {t("m.profile_save_button")}
+          </MButton>
+        </form>
+      ) : null}
     </div>
   );
 }

@@ -1,563 +1,280 @@
 "use client";
 
-import { useMemo } from "react";
-import Link from "next/link";
-import { useSession } from "next-auth/react";
+/** `EngagementScreen` (app Android). */
+
+import { useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
-import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { useBff } from "@/lib/use-bff";
 import { useAction } from "@/lib/use-action";
 import { normalizeList } from "@/lib/portal-api";
-import { MemberAvatar } from "@/components/member-avatar";
+import { levelProgress } from "@/lib/engagement";
 import { cx } from "@/lib/cx";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import {
-  Alert,
-  Badge,
-  Btn,
-  EmptyState,
-  Panel,
-} from "@/lib/ui";
+  CardSkeletons,
+  IconBell,
+  SectionHeader,
+} from "@/components/mobile/material";
+import { MButton } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
 
-type BadgeRow = {
-  type?: string;
-  name?: string;
-  description?: string;
-  icon?: string;
-  earned?: boolean;
-  earnedAt?: string | null;
+type Me = {
+  level?: number;
+  totalPoints?: number;
+  pointsToNextLevel?: number;
+  currentStreak?: number;
+  longestStreak?: number;
+  streakAtRisk?: boolean;
 };
 
-type LeaderRow = {
+type Badge = { type?: string; name?: string; icon?: string; earned?: boolean };
+
+type Challenge = {
+  id?: string;
+  title?: string;
+  name?: string;
+  progress?: number;
+  target?: number;
+};
+
+type Leader = {
   rank?: number;
   userId?: string;
-  id?: string;
+  fullName?: string;
+  userName?: string;
+  name?: string;
+  firstName?: string;
+  lastName?: string;
   totalPoints?: number;
   points?: number;
   currentStreak?: number;
   longestStreak?: number;
-  level?: number;
-  badgeCount?: number;
-  firstName?: string;
-  lastName?: string;
-  fullName?: string;
-  avatar?: string | null;
 };
 
-type ChallengeRow = {
-  id?: string;
-  type?: string;
-  title?: string;
-  description?: string;
-  target?: number;
-  progress?: number;
-  reward?: number;
-  expiresAt?: string;
-  startedAt?: string;
-};
+const rows = (data: unknown) =>
+  normalizeList<Leader>(data, ["items", "leaderboard", "data", "results"]);
 
-function leaderName(r: LeaderRow, fallback: string) {
+function Metric({ title, value, sub }: { title: string; value: string; sub: string }) {
   return (
-    r.fullName ||
-    `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() ||
-    (r.userId ?? r.id)?.slice(0, 8) ||
-    fallback
+    <div className="rounded-2xl bg-[var(--surface-variant)] p-3">
+      <p className="text-xs font-medium text-ink-mute">{title}</p>
+      <p className="truncate text-base font-bold text-ink">{value}</p>
+      <p className="line-clamp-2 text-[11px] text-ink-mute">{sub}</p>
+    </div>
   );
 }
 
-function challengeTone(type?: string) {
-  const t = (type ?? "").toLowerCase();
-  if (t === "daily") return "bg-mint-50 text-mint-900 ring-mint-200";
-  if (t === "weekly") return "bg-brand-50 text-brand-900 ring-brand-200";
-  if (t === "monthly") return "bg-violet-50 text-violet-900 ring-violet-200";
-  return "bg-amber-50 text-amber-900 ring-amber-200";
-}
-
-function daysLeft(iso?: string) {
-  if (!iso) return null;
-  const ms = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(ms)) return null;
-  if (ms <= 0) return 0;
-  return Math.ceil(ms / 86_400_000);
+function RankRow({
+  rank,
+  label,
+  value,
+  highlight,
+}: {
+  rank: number;
+  label: string;
+  value: string;
+  highlight?: boolean;
+}) {
+  return (
+    <li className={cx("m-card flex items-center gap-3 p-3 text-sm", highlight && "bg-brand-50")}>
+      <span className="w-8 shrink-0 font-bold text-brand-600">#{rank}</span>
+      <span className="min-w-0 flex-1 truncate text-ink">{label}</span>
+      <span className="shrink-0 font-semibold tabular-nums text-ink">{value}</span>
+    </li>
+  );
 }
 
 export default function EngagementPage() {
   const { t } = useI18n();
-  const { data: session } = useSession();
-  const me = useBff<{
-    level?: number;
-    totalPoints?: number;
-    currentStreak?: number;
-    longestStreak?: number;
-    streakAtRisk?: boolean;
-    engagementScore?: number;
-    id?: string;
-    userId?: string;
-  }>("/engagement/me");
-  const badges = useBff<{ badges?: BadgeRow[]; earned?: number; total?: number }>(
-    "/engagement/me/badges",
-  );
-  const challenges = useBff<{
-    active?: ChallengeRow[];
-    completed?: number;
-    completedCount?: number;
-  }>("/engagement/me/challenges");
-  const board = useBff<unknown>("/engagement/leaderboard?limit=20");
-  const streaks = useBff<unknown>("/engagement/leaderboard/streaks?limit=20");
-  const credit = useBff<{
-    score?: number | null;
-    tier?: string | null;
-    feeDiscount?: number;
-    canCreateTontine?: boolean;
-    canJoinPremium?: boolean;
-    maxPayoutAmount?: number;
-    reasons?: string[];
-  }>("/engagement/me/credit");
+  const me = useBff<Me>("/engagement/me");
+  const badges = useBff<{ badges?: Badge[] }>("/engagement/me/badges");
+  const challenges = useBff<{ active?: Challenge[] }>("/engagement/me/challenges");
+  const board = useBff<unknown>("/engagement/leaderboard?limit=10");
+  const streaks = useBff<unknown>("/engagement/leaderboard/streaks?limit=10");
+  const credit = useBff<{ score?: number | null; tier?: string | null }>("/engagement/me/credit");
   const trust = useBff<{
     found?: boolean;
     trustRank?: number;
-    isTrustedInviter?: boolean;
+    inDegree?: number;
+    outDegree?: number;
   }>("/engagement/me/trust");
-  const notifPreview = useBff<{
-    type?: string;
-    title?: string;
-    body?: string;
-    priority?: string;
-  } | null>("/engagement/me/notifications/preview");
+  const preview = useBff<{ title?: string; body?: string } | null>(
+    "/engagement/me/notifications/preview",
+  );
   const action = useAction();
+  const [refused, setRefused] = useState<string | null>(null);
 
-  const myUserId =
-    (me.data as { userId?: string } | undefined)?.userId ??
-    session?.user?.id ??
-    undefined;
-
-  const boardList = useMemo(() => {
-    const list = Array.isArray(board.data)
-      ? (board.data as LeaderRow[])
-      : normalizeList<LeaderRow>(board.data, [
-          "items",
-          "leaderboard",
-          "data",
-          "results",
-        ]);
-    return list;
-  }, [board.data]);
-
-  const streakList = useMemo(() => {
-    const list = Array.isArray(streaks.data)
-      ? (streaks.data as LeaderRow[])
-      : normalizeList<LeaderRow>(streaks.data, [
-          "items",
-          "leaderboard",
-          "data",
-          "results",
-        ]);
-    return list;
-  }, [streaks.data]);
-
-  const activeChallenges = useMemo(() => {
-    const raw = challenges.data?.active;
-    return Array.isArray(raw) ? raw : [];
-  }, [challenges.data]);
-
-  const badgeList = badges.data?.badges ?? [];
-  const completedCount =
-    challenges.data?.completedCount ??
-    (typeof challenges.data?.completed === "number"
-      ? challenges.data.completed
-      : 0);
-
-  const protect = () =>
+  const protect = () => {
+    setRefused(null);
     void action.mutate<{ success?: boolean; message?: string }>(
       "/engagement/me/protect-streak",
       { method: "POST" },
       {
-        success: t("engagement.protectOk"),
-        onDone: () => {
+        celebrate: false,
+        onDone: (result) => {
+          // Le serveur répond 200 même quand les points manquent.
+          if (result.success === false) setRefused(result.message ?? t("common.error"));
           void me.refresh();
         },
       },
     );
+  };
 
-  const level = me.data?.level;
-  const points = me.data?.totalPoints;
-  const streak = me.data?.currentStreak;
-  const atRisk = me.data?.streakAtRisk;
-
-  const myStreakRank = useMemo(() => {
-    if (!myUserId) return null;
-    const idx = streakList.findIndex((r) => r.userId === myUserId);
-    return idx >= 0 ? idx + 1 : null;
-  }, [streakList, myUserId]);
-
-  const statCards = [
-    { label: t("engagement.level"), value: me.loading ? "…" : String(level ?? "—") },
-    { label: t("engagement.points"), value: me.loading ? "…" : String(points ?? "—") },
-    {
-      label: t("engagement.streak"),
-      value: me.loading ? "…" : String(streak ?? "—"),
-    },
-    {
-      label: t("engagement.score"),
-      value: me.loading
-        ? "…"
-        : String(me.data?.engagementScore ?? "—"),
-    },
-  ];
+  const data = me.data;
+  const earned = (badges.data?.badges ?? []).filter((b) => b.earned);
+  const active = (challenges.data?.active ?? []).filter((c) => c.title ?? c.name);
+  const leaders = rows(board.data);
+  const streakRows = rows(streaks.data);
+  const trusted = trust.data?.found ? trust.data : null;
 
   return (
-    <div className="space-y-6">
-      <TopAppBar
-        title={t("m.profile_menu_rewards_title")}
-        back="/app/profile"
-      />
+    <div className="mx-auto max-w-2xl space-y-3">
+      <TopAppBar title={t("m.engagement_screen_title")} back="/app/profile" />
 
-      {(action.error || action.success) && (
-        <Alert tone={action.error ? "rose" : "teal"}>
-          {action.error ?? action.success}
-        </Alert>
-      )}
-      {me.error && <Alert>{me.error}</Alert>}
+      {me.loading ? <CardSkeletons /> : null}
+      {me.error ? <Notice tone="error">{me.error}</Notice> : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {statCards.map((k) => (
-          <div
-            key={k.label}
-            className="rounded-2.5xl border border-ink/[0.06] bg-surface p-4 shadow-soft"
-          >
-            <p className="text-[11px] font-bold uppercase tracking-wider text-ink-mute">
-              {k.label}
-            </p>
-            <p className="mt-1 font-display text-3xl font-bold text-ink">
-              {k.value}
-            </p>
+      {data ? (
+        <section className="mobile-trust-gradient rounded-[20px] p-[18px] text-white">
+          <h2 className="text-xl font-bold">
+            {t("m.engagement_level_points", { a: data.level ?? 1, b: data.totalPoints ?? 0 })}
+          </h2>
+          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-white/30">
+            <div
+              className="h-full rounded-full bg-white transition-[width] duration-700"
+              style={{ width: `${levelProgress(data.totalPoints, data.pointsToNextLevel) * 100}%` }}
+            />
           </div>
-        ))}
-      </div>
+          <p className="mt-1.5 text-[11px] text-white/85">{t("m.engagement_level_progress_hint")}</p>
+          <p className={cx("mt-3.5 inline-block rounded-full px-3 py-1.5 text-xs font-medium", data.streakAtRisk ? "bg-[#e07a1b]/40" : "bg-white/20")}>
+            🔥 {t("m.engagement_streak_detail", { a: data.currentStreak ?? 0, b: data.longestStreak ?? 0 })}
+          </p>
+        </section>
+      ) : null}
 
-      <Panel title={t("engagement.streak")}>
-        <p className="text-sm text-ink-mute">
-          {t("engagement.longest")} {String(me.data?.longestStreak ?? "—")}
-          {atRisk ? ` ${t("engagement.atRisk")}` : ""}
-          {myStreakRank ? ` · #${myStreakRank}` : ""}
-        </p>
-        <Btn className="mt-3" onClick={protect} disabled={action.busy}>
-          {t("engagement.protect")}
-        </Btn>
-      </Panel>
+      {data?.streakAtRisk ? (
+        <MButton variant="outlined" className="w-full" disabled={action.busy} onClick={protect}>
+          {t("m.engagement_protect_streak")}
+        </MButton>
+      ) : null}
+      {refused ? <Notice tone="warn">{refused}</Notice> : null}
+      {action.error ? <Notice tone="error">{action.error}</Notice> : null}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title={t("engagement.credit")}>
-          {credit.loading && (
-            <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-          )}
-          {credit.error && (
-            <p className="text-sm text-ink-mute">{credit.error}</p>
-          )}
-          {credit.data && (
-            <div className="space-y-2 text-sm">
-              <p>
-                <span className="font-semibold">{t("engagement.creditScore")}: </span>
-                {credit.data.score ?? "—"}
-                {credit.data.tier ? ` · ${credit.data.tier}` : ""}
-              </p>
-              <p>
-                <span className="font-semibold">{t("engagement.feeDiscount")}: </span>
-                {((credit.data.feeDiscount ?? 0) * 100).toFixed(0)}%
-              </p>
-              <p>
-                {credit.data.canCreateTontine
-                  ? t("engagement.canCreateTontine")
-                  : t("engagement.cannotCreateTontine")}
-              </p>
-              {(credit.data.reasons ?? []).slice(0, 2).map((r) => (
-                <p key={r} className="text-xs text-ink-mute">
-                  {r}
-                </p>
-              ))}
-            </div>
-          )}
-        </Panel>
-        <Panel title={t("engagement.trust")}>
-          {trust.loading && (
-            <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-          )}
-          {trust.data?.found ? (
-            <div className="space-y-2 text-sm">
-              <p>
-                TrustRank:{" "}
-                <span className="font-mono font-semibold">
-                  {Number(trust.data.trustRank ?? 0).toFixed(3)}
-                </span>
-              </p>
-              {trust.data.isTrustedInviter ? (
-                <Badge tone="ok">{t("engagement.trustedInviter")}</Badge>
-              ) : (
-                <p className="text-xs text-ink-mute">
-                  {t("engagement.trustGrowing")}
-                </p>
-              )}
-            </div>
-          ) : (
-            !trust.loading && (
-              <p className="text-sm text-ink-mute">{t("engagement.trustEmpty")}</p>
-            )
-          )}
-        </Panel>
-      </div>
+      {credit.data ? (
+        <div className="grid grid-cols-2 gap-2.5">
+          <Metric
+            title={t("m.engagement_credit_title")}
+            value={credit.data.tier ?? (credit.data.score != null ? String(Math.round(credit.data.score)) : "—")}
+            sub={t("m.engagement_credit_body", {
+              a: credit.data.score ?? "—",
+              b: credit.data.tier ?? "—",
+            })}
+          />
+          <Metric
+            title={t("m.engagement_trust_title")}
+            value={trusted?.trustRank != null ? Number(trusted.trustRank).toFixed(2) : "—"}
+            sub={
+              trusted
+                ? t("m.engagement_trust_body", {
+                    a: Number(trusted.trustRank ?? 0).toFixed(2),
+                    b: trusted.inDegree ?? 0,
+                    c: trusted.outDegree ?? 0,
+                  })
+                : "—"
+            }
+          />
+        </div>
+      ) : null}
 
-      <Panel title={t("engagement.nextNotif")}>
-        {notifPreview.loading && (
-          <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-        )}
-        {notifPreview.data?.title ? (
-          <div className="rounded-xl border border-brand-100 bg-brand-50/60 p-3 text-sm">
-            <p className="text-[11px] font-bold uppercase text-ink-mute">
-              {notifPreview.data.type} · {notifPreview.data.priority}
-            </p>
-            <p className="mt-1 font-semibold text-ink">{notifPreview.data.title}</p>
-            <p className="mt-1 text-ink-mute">{notifPreview.data.body}</p>
-          </div>
-        ) : (
-          !notifPreview.loading && (
-            <EmptyState>{t("engagement.noNotifPreview")}</EmptyState>
-          )
-        )}
-      </Panel>
-
-      <Panel
-        title={t("engagement.badges", {
-          earned: badges.data?.earned ?? 0,
-          total: badges.data?.total ?? badgeList.length,
-        })}
-      >
-        {badges.loading && (
-          <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-        )}
-        {badgeList.length === 0 && !badges.loading ? (
-          <EmptyState>{t("engagement.noBadges")}</EmptyState>
-        ) : (
-          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {badgeList.map((b) => (
-              <li
-                key={b.type}
-                className={`rounded-xl border p-3 text-sm ${
-                  b.earned
-                    ? "border-brand-200 bg-brand-50"
-                    : "border-ink/[0.06] bg-surface-sunken/40 opacity-60"
-                }`}
-              >
-                <p className="font-semibold text-ink">
-                  {b.icon ? `${b.icon} ` : ""}
-                  {b.name ?? b.type}
-                </p>
-                <p className="mt-1 text-xs text-ink-mute">{b.description}</p>
-                {b.earned ? (
-                  <Badge tone="ok">{t("engagement.earned")}</Badge>
-                ) : (
-                  <Badge>{t("engagement.locked")}</Badge>
-                )}
+      {earned.length > 0 ? (
+        <>
+          <SectionHeader title={t("m.engagement_badges_title")} />
+          <ul className="flex gap-2 overflow-x-auto pb-1">
+            {earned.map((b) => (
+              <li key={b.type} className="shrink-0 rounded-lg border border-[var(--outline-variant)] bg-surface px-3 py-1.5 text-sm text-ink">
+                {`${b.icon ?? "🏆"} ${b.name ?? b.type ?? ""}`}
               </li>
             ))}
           </ul>
-        )}
-      </Panel>
+        </>
+      ) : null}
 
-      <Panel title={t("engagement.challenges")}>
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-ink-mute">
-            {t("engagement.challengesDone", { n: completedCount })}
-          </p>
+      {active.length > 0 ? (
+        <>
+          <SectionHeader title={t("m.engagement_challenges_title")} />
+          {active.map((c, i) => {
+            const target = Number(c.target) || 0;
+            const progress = Number(c.progress) || 0;
+            const ratio = target > 0 ? Math.min(1, progress / target) : 0;
+            return (
+              <div key={c.id ?? i} className="m-card space-y-2 p-3">
+                <div className="flex items-center gap-2">
+                  <p className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{c.title ?? c.name}</p>
+                  {target > 0 ? <span className="text-xs font-medium text-brand-600">{`${progress}/${target}`}</span> : null}
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-brand-50">
+                  <div className="h-full rounded-full bg-brand-500" style={{ width: `${ratio * 100}%` }} />
+                </div>
+              </div>
+            );
+          })}
+        </>
+      ) : null}
+
+      {leaders.length > 0 ? (
+        <>
+          <SectionHeader title={t("m.engagement_leaderboard_title")} />
+          <ol className="space-y-2">
+            {leaders.map((r, i) => (
+              <RankRow
+                key={r.userId ?? i}
+                rank={i + 1}
+                label={
+                  r.fullName ||
+                  r.userName ||
+                  r.name ||
+                  `${r.firstName ?? ""} ${r.lastName ?? ""}`.trim() ||
+                  `#${i + 1}`
+                }
+                value={`${r.totalPoints ?? r.points ?? "—"} pts`}
+              />
+            ))}
+          </ol>
+        </>
+      ) : null}
+
+      {streakRows.length > 0 ? (
+        <>
+          <SectionHeader title={t("m.engagement_streak_leaderboard_title")} />
+          <ol className="space-y-2">
+            {streakRows.map((r, i) => (
+              <RankRow
+                key={r.userId ?? i}
+                rank={r.rank ?? i + 1}
+                label={t("m.engagement_streak_short", {
+                  a: r.currentStreak ?? 0,
+                  b: r.longestStreak ?? 0,
+                })}
+                value={`${r.currentStreak ?? 0}🔥`}
+                highlight={(r.rank ?? i + 1) <= 3}
+              />
+            ))}
+          </ol>
+        </>
+      ) : null}
+
+      {preview.data?.title || preview.data?.body ? (
+        <div className="flex items-start gap-3 rounded-2xl bg-[var(--secondary-container)] p-3.5">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500/20 text-brand-600">
+            <IconBell />
+          </span>
+          <div className="min-w-0 text-[color:var(--on-secondary-container)]">
+            <p className="text-xs opacity-80">{t("m.engagement_notif_preview_title")}</p>
+            <p className="text-sm font-semibold">{preview.data.title}</p>
+            <p className="text-sm">{preview.data.body}</p>
+          </div>
         </div>
-        {challenges.loading && (
-          <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-        )}
-        {challenges.error && <Alert>{challenges.error}</Alert>}
-        {!challenges.loading && activeChallenges.length === 0 ? (
-          <EmptyState>{t("engagement.challengesEmpty")}</EmptyState>
-        ) : (
-          <ul className="space-y-3">
-            {activeChallenges.map((c) => {
-              const target = Math.max(1, c.target ?? 1);
-              const progress = Math.min(target, Math.max(0, c.progress ?? 0));
-              const pct = Math.round((progress / target) * 100);
-              const left = daysLeft(c.expiresAt);
-              const typeKey = (c.type ?? "special").toLowerCase();
-              const typeLabel = t(`engagement.challengeType.${typeKey}`);
-              return (
-                <li
-                  key={c.id ?? `${c.title}-${c.startedAt}`}
-                  className="rounded-2xl border border-ink/[0.06] bg-surface p-4 shadow-soft"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={cx(
-                            "rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1",
-                            challengeTone(c.type),
-                          )}
-                        >
-                          {typeLabel}
-                        </span>
-                        {left != null ? (
-                          <span className="text-[11px] font-medium text-ink-faint">
-                            {left === 0
-                              ? t("engagement.expiresToday")
-                              : t("engagement.expiresIn", { n: left })}
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-1.5 font-display text-base font-bold text-ink">
-                        {c.title ?? c.id}
-                      </p>
-                      <p className="mt-0.5 text-sm text-ink-mute">
-                        {c.description}
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-xl bg-mint-100 px-2.5 py-1 text-xs font-bold text-mint-900">
-                      +{c.reward ?? 0} pts
-                    </span>
-                  </div>
-                  <div className="mt-3">
-                    <div className="mb-1 flex justify-between text-[11px] font-semibold text-ink-mute">
-                      <span>
-                        {progress}/{target}
-                      </span>
-                      <span>{pct}%</span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-ink/[0.06]">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-brand-500 to-mint-500 transition-[width]"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                  {(c.id ?? "").includes("invite") ? (
-                    <Link
-                      href="/app/invitations"
-                      className="mt-3 inline-flex text-xs font-bold text-brand-600 hover:underline"
-                    >
-                      {t("engagement.challengeInviteCta")} →
-                    </Link>
-                  ) : (c.id ?? "").includes("contribution") ||
-                    (c.id ?? "").includes("cotis") ? (
-                    <Link
-                      href="/app/contributions"
-                      className="mt-3 inline-flex text-xs font-bold text-brand-600 hover:underline"
-                    >
-                      {t("engagement.challengeContributeCta")} →
-                    </Link>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Panel>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title={t("engagement.lbPoints")}>
-          {board.loading && (
-            <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-          )}
-          {boardList.length === 0 && !board.loading ? (
-            <EmptyState>{t("engagement.lbEmpty")}</EmptyState>
-          ) : (
-            <ol className="space-y-2">
-              {boardList.map((r, i) => {
-                const name = leaderName(r, t("common.member"));
-                const mine = myUserId && r.userId === myUserId;
-                return (
-                  <li
-                    key={r.userId ?? r.id ?? i}
-                    className={cx(
-                      "flex items-center gap-3 rounded-xl px-2 py-2 text-sm",
-                      mine && "bg-brand-50 ring-1 ring-brand-200",
-                    )}
-                  >
-                    <span className="w-6 shrink-0 text-center text-xs font-bold text-ink-faint">
-                      #{r.rank ?? i + 1}
-                    </span>
-                    <MemberAvatar
-                      name={name}
-                      avatarUrl={r.avatar}
-                      size="sm"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-ink">
-                        {name}
-                        {mine ? ` · ${t("engagement.you")}` : ""}
-                      </p>
-                      <p className="text-[11px] text-ink-mute">
-                        {t("engagement.levelShort", { n: r.level ?? 0 })}
-                        {r.badgeCount
-                          ? ` · ${t("engagement.badgeCount", { n: r.badgeCount })}`
-                          : ""}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-bold tabular-nums text-ink">
-                      {t("engagement.pts", {
-                        n: r.totalPoints ?? r.points ?? 0,
-                      })}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </Panel>
-
-        <Panel title={t("engagement.lbStreaks")}>
-          {streaks.loading && (
-            <p className="text-sm text-ink-mute">{t("common.loading")}</p>
-          )}
-          {streakList.length === 0 && !streaks.loading ? (
-            <EmptyState>{t("engagement.noData")}</EmptyState>
-          ) : (
-            <ol className="space-y-2">
-              {streakList.map((r, i) => {
-                const name = leaderName(r, t("common.member"));
-                const mine = myUserId && r.userId === myUserId;
-                const days = r.currentStreak ?? 0;
-                return (
-                  <li
-                    key={r.userId ?? r.id ?? i}
-                    className={cx(
-                      "flex items-center gap-3 rounded-xl px-2 py-2 text-sm",
-                      mine && "bg-mint-50 ring-1 ring-mint-200",
-                      i === 0 && !mine && "bg-amber-50/60",
-                    )}
-                  >
-                    <span className="w-6 shrink-0 text-center text-xs font-bold text-ink-faint">
-                      {i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `#${r.rank ?? i + 1}`}
-                    </span>
-                    <MemberAvatar
-                      name={name}
-                      avatarUrl={r.avatar}
-                      size="sm"
-                      trustRing={days > 0}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold text-ink">
-                        {name}
-                        {mine ? ` · ${t("engagement.you")}` : ""}
-                      </p>
-                      <p className="text-[11px] text-ink-mute">
-                        {t("engagement.longestShort", {
-                          n: r.longestStreak ?? days,
-                        })}
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded-lg bg-mint-100 px-2 py-1 text-xs font-bold tabular-nums text-mint-900">
-                      🔥 {t("engagement.days", { n: days })}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </Panel>
-      </div>
+      ) : null}
     </div>
   );
 }

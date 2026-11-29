@@ -84,8 +84,8 @@ export default function ProfileHubPage() {
 
       <SettingsSection title={t("m.profile_section_account")}>
         <MenuRow icon="edit" href="/app/profile/edit" title={t("m.profile_menu_edit_title")} subtitle={t("m.profile_menu_edit_subtitle")} />
-        <MenuRow icon="phone" href="/app/profile/edit#phone" title={t("m.profile_menu_phone_number_title")} subtitle={phone || undefined} />
-        <MenuRow icon="id" href="/app/profile/edit#kyc" title={t("m.profile_menu_identity_title")} subtitle={t("m.profile_menu_identity_subtitle")} />
+        <MenuRow icon="phone" href="/app/profile/phone" title={t("m.profile_menu_phone_number_title")} subtitle={phone || undefined} />
+        <MenuRow icon="id" href="/app/profile/kyc" title={t("m.profile_menu_identity_title")} subtitle={t("m.profile_menu_identity_subtitle")} />
       </SettingsSection>
 
       <SettingsSection title={t("m.profile_section_activity")}>
@@ -103,7 +103,7 @@ export default function ProfileHubPage() {
 
       <SettingsSection title={t("m.profile_section_preferences")}>
         <MenuRow icon="bell" href="/app/notifications" title={t("m.profile_menu_alerts_inbox_title")} subtitle={t("m.profile_menu_alerts_inbox_subtitle")} />
-        <MenuRow icon="tune" href="/app/profile/edit#alerts" title={t("m.profile_menu_alerts_prefs_title")} subtitle={t("m.profile_menu_alerts_prefs_subtitle")} />
+        <MenuRow icon="tune" href="/app/profile/alerts" title={t("m.profile_menu_alerts_prefs_title")} subtitle={t("m.profile_menu_alerts_prefs_subtitle")} />
         <MenuRow icon="language" title={t("m.language")} trailing={<LocaleSwitcher compact showCountry={false} />} />
         <MenuRow icon="palette" title={t("m.theme_title")} trailing={<ThemeSwitcher compact />} />
         <MenuRow

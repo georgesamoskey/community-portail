@@ -405,7 +405,7 @@ export function NativeCapabilitiesSheet({
             className="native-pressable flex w-full items-center justify-between rounded-2xl border border-ink/[0.06] bg-surface px-4 py-3.5 text-left text-sm font-semibold"
             onClick={() => {
               onClose();
-              router.push("/app/profile/edit");
+              router.push("/app/profile/native");
             }}
           >
             {t("native.securityCta")}
