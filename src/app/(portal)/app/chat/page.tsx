@@ -54,10 +54,7 @@ import {
 } from "@/lib/chat-cache";
 import { ChatMediaBubble } from "@/components/chat-media-bubble";
 import { acquireWakeLock, releaseWakeLock } from "@/lib/native";
-import { VoiceRecorder } from "@/components/voice-recorder";
-import { ChatEmojiPicker } from "@/components/chat-emoji-picker";
-import { ChatAttachSheet } from "@/components/chat-attach-sheet";
-import { compressImage } from "@/lib/secure-store";
+import { ChatComposer } from "@/components/mobile/chat-composer";
 import {
   flushChatOutbox,
   OUTBOX_CHANGED,
@@ -68,12 +65,6 @@ import { markPushMoment } from "@/components/push-prompt";
 import { RichEmpty } from "@/components/rich-empty";
 
 const QUICK_REACTIONS = ["👍", "❤️", "👏", "🔥", "😂"];
-
-const QUICK_REPLIES_FR = [
-  { id: "paid", text: "J’ai cotisé ✅" },
-  { id: "tomorrow", text: "Je cotise demain 🤝" },
-  { id: "nudge", text: "On avance ensemble — qui suit ?" },
-];
 
 function ChatFallback() {
   const { t } = useI18n();
@@ -148,21 +139,13 @@ function ChatInner() {
   const [sendError, setSendError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [mobileShowThread, setMobileShowThread] = useState(!!roomParam);
-  const [showTools, setShowTools] = useState(false);
-  const [showAttach, setShowAttach] = useState(false);
-  const [showEmoji, setShowEmoji] = useState(false);
-  const [recording, setRecording] = useState(false);
   const [threadQuery, setThreadQuery] = useState("");
   const [threadSearch, setThreadSearch] = useState(false);
   const [roomUnread, setRoomUnread] = useState<Record<string, number>>({});
-  const [pollQ, setPollQ] = useState("");
-  const [commitAmt, setCommitAmt] = useState("");
-  const defaultPollOpts = useMemo(() => `${t("chat.yes")}\n${t("chat.no")}`, [t]);
-  const [pollOpts, setPollOpts] = useState(defaultPollOpts);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [showJump, setShowJump] = useState(false);
   const [seenAt, setSeenAt] = useState<Record<string, number>>({});
@@ -421,7 +404,6 @@ function ChatInner() {
     });
     setReplyTo(null);
     setThreadQuery("");
-    setRecording(false);
     stickBottom.current = true;
   }, [selectedId]);
 
@@ -612,7 +594,7 @@ function ChatInner() {
     replyTo,
   ]);
 
-  const onSendFile = async (file: File) => {
+  const onSendFile = async (file: File, caption?: string) => {
     if (!selectedId) return;
     setSendError(null);
     const clientMessageId =
@@ -623,6 +605,7 @@ function ChatInner() {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("clientMessageId", clientMessageId);
+      if (caption) fd.append("caption", caption);
       const { bffApi } = await import("@/lib/bff");
       const res = await fetch(bffApi(`/chat/rooms/${selectedId}/file`), {
         method: "POST",
@@ -650,7 +633,7 @@ function ChatInner() {
           clientMessageId,
           roomId: selectedId,
           kind: "file",
-          content: "",
+          content: caption ?? "",
           createdAt: new Date().toISOString(),
           attempts: 0,
           fileName: file.name,
@@ -662,7 +645,7 @@ function ChatInner() {
           {
             id: clientMessageId,
             roomId: selectedId,
-            content: file.name,
+            content: caption || file.name,
             type: file.type.startsWith("image/") ? "image" : "file",
             senderId: myId,
             senderName: myName,
@@ -1353,300 +1336,34 @@ function ChatInner() {
             </button>
           ) : null}
 
-          <footer className="chat-composer border-t border-ink/[0.06] bg-[#f0f2f5] p-1.5 sm:p-2 dark:bg-surface">
-            {selectedId ? (
-              <div className="mb-2 flex gap-1.5 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {QUICK_REPLIES_FR.map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    className="shrink-0 rounded-full border border-ink/[0.08] bg-surface-sunken/50 px-3 py-1.5 text-xs font-semibold text-ink hover:border-brand-300 hover:bg-brand-50"
-                    onClick={() => {
-                      setDraft(q.text);
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    {q.text}
-                  </button>
-                ))}
-                <Link
-                  href="/app/invitations"
-                  className="shrink-0 rounded-full border border-mint-200 bg-mint-50 px-3 py-1.5 text-xs font-bold text-mint-900"
-                >
-                  {t("chat.inviteCta")}
-                </Link>
-              </div>
-            ) : null}
-            {showTools && selectedId && (
-              <div className="mb-3 grid gap-3 rounded-2xl border border-ink/[0.06] bg-surface-sunken/40 p-3 sm:grid-cols-2">
-                <div>
-                  <p className="mb-1 text-xs font-bold uppercase text-ink-mute">
-                    {t("chat.poll")}
-                  </p>
-                  <input
-                    className="mb-1 w-full rounded-lg border border-ink/[0.08] px-2 py-1.5 text-sm"
-                    placeholder={t("chat.question")}
-                    value={pollQ}
-                    onChange={(e) => setPollQ(e.target.value)}
-                  />
-                  <textarea
-                    className="mb-1 w-full rounded-lg border border-ink/[0.08] px-2 py-1.5 text-sm"
-                    rows={3}
-                    placeholder={t("chat.options")}
-                    value={pollOpts}
-                    onChange={(e) => setPollOpts(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="rounded-lg bg-mint-600 px-3 py-1.5 text-xs font-bold text-white"
-                    onClick={() =>
-                      void bffFetch(`/chat/rooms/${selectedId}/poll`, {
-                        method: "POST",
-                        body: JSON.stringify({
-                          question: pollQ,
-                          options: pollOpts
-                            .split("\n")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        }),
-                      }).then((created) => {
-                        setHistory((prev) => [
-                          ...prev,
-                          created as ChatMessage,
-                        ]);
-                        setPollQ("");
-                      })
-                    }
-                  >
-                    {t("chat.publishPoll")}
-                  </button>
-                </div>
-                <div>
-                  <p className="mb-1 text-xs font-bold uppercase text-ink-mute">
-                    {t("chat.publicCommit")}
-                  </p>
-                  <input
-                    className="mb-1 w-full rounded-lg border border-ink/[0.08] px-2 py-1.5 text-sm"
-                    placeholder={t("common.amount")}
-                    value={commitAmt}
-                    onChange={(e) => setCommitAmt(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="rounded-lg bg-brand-500 px-3 py-1.5 text-xs font-bold text-white"
-                    onClick={() =>
-                      void bffFetch(`/chat/rooms/${selectedId}/commitment`, {
-                        method: "POST",
-                        body: JSON.stringify({ amount: Number(commitAmt) }),
-                      }).then(() => setCommitAmt(""))
-                    }
-                  >
-                    {t("chat.announce")}
-                  </button>
-                </div>
-              </div>
-            )}
-            {mentionHits.length > 0 ? (
-              <ul className="mb-2 overflow-hidden rounded-2xl bg-surface shadow-lift ring-1 ring-ink/[0.08]">
-                {mentionHits.map((member) => (
-                  <li key={member.id}>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-brand-50"
-                      onClick={() => {
-                        setDraft((value) => insertMention(value, member.name));
-                        inputRef.current?.focus();
-                      }}
-                    >
-                      <MemberAvatar
-                        name={member.name}
-                        avatarUrl={member.avatar}
-                        size="sm"
-                        online={member.online}
-                      />
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-semibold text-ink">
-                          {member.name}
-                        </span>
-                        <span className="text-xs font-bold text-brand-700">
-                          @{mentionHandle(member.name)}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {replyTo ? (
-              <div className="mb-2 flex items-start gap-2 rounded-xl border-l-4 border-brand-500 bg-brand-50 px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-brand-700">
-                    {chatSenderLabel(replyTo)}
-                  </p>
-                  <p className="truncate text-xs text-ink-mute">
-                    {replyTo.content || t("chat.attach")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="text-sm font-bold text-ink-mute"
-                  onClick={() => setReplyTo(null)}
-                  aria-label={t("common.cancel")}
-                >
-                  ✕
-                </button>
-              </div>
-            ) : null}
-            {showAttach && selectedId ? (
-              <ChatAttachSheet
-                camera={t("chat.camera")}
-                gallery={t("chat.gallery")}
-                document={t("chat.document")}
-                poll={t("chat.poll")}
-                onPoll={() => {
-                  setShowAttach(false);
-                  setShowTools(true);
-                }}
-                onFile={(file) => {
-                  setShowAttach(false);
-                  void (async () => {
-                    const ready = await compressImage(file);
-                    await onSendFile(ready);
-                  })();
-                }}
-              />
-            ) : null}
-            {showEmoji && selectedId ? (
-              <ChatEmojiPicker
-                label={t("chat.emoji")}
-                onPick={(emoji) => {
-                  const el = inputRef.current;
-                  const start = el?.selectionStart ?? draft.length;
-                  const end = el?.selectionEnd ?? draft.length;
-                  const next = draft.slice(0, start) + emoji + draft.slice(end);
-                  setDraft(next);
-                  const pos = start + emoji.length;
-                  requestAnimationFrame(() => {
-                    el?.focus();
-                    el?.setSelectionRange(pos, pos);
-                  });
-                }}
-              />
-            ) : null}
-            {recording && selectedId ? (
-              <VoiceRecorder
-                cancelLabel={t("common.cancel")}
-                sendLabel={t("chat.send")}
-                mediaTitle={t("chat.voice")}
-                onCancel={() => setRecording(false)}
-                onRecorded={(file) => {
-                  setRecording(false);
-                  void onSendFile(file);
-                }}
-              />
-            ) : (
-            <form
-              className="flex items-end gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void onSend();
+          <footer className="chat-composer border-t border-[var(--outline-variant)] bg-[var(--background)] p-1.5 sm:p-2">
+            <ChatComposer
+              key={selectedId ?? ""}
+              roomId={selectedId}
+              draft={draft}
+              inputRef={inputRef}
+              onDraft={(value) => {
+                setDraft(value);
+                if (selectedId) emitTyping(selectedId, value.length > 0);
               }}
-            >
-              <button
-                type="button"
-                className="inline-flex h-11 w-9 shrink-0 items-center justify-center text-xl text-ink-soft"
-                title={t("chat.tools")}
-                aria-label={t("chat.tools")}
-                onClick={() => {
-                  setShowAttach((v) => !v);
-                  setShowEmoji(false);
-                }}
-              >
-                +
-              </button>
-              <label className="inline-flex h-11 w-9 shrink-0 cursor-pointer items-center justify-center text-ink-soft">
-                <span className="sr-only">{t("chat.attach")}</span>
-                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" aria-hidden>
-                  <path
-                    d="M21 12.5V16a5 5 0 0 1-10 0V7a3 3 0 1 1 6 0v8.5a1.5 1.5 0 1 1-3 0V8"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <input
-                  type="file"
-                  className="hidden"
-                  disabled={!selectedId}
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      void (async () => {
-                        const compressed = await compressImage(f);
-                        await onSendFile(compressed);
-                      })();
-                    }
-                    e.target.value = "";
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="inline-flex h-11 w-9 shrink-0 items-center justify-center text-lg"
-                aria-label={t("chat.emoji")}
-                disabled={!selectedId}
-                onClick={() => {
-                  setShowEmoji((v) => !v);
-                  setShowAttach(false);
-                }}
-              >
-                😊
-              </button>
-              <input
-                ref={inputRef}
-                className="min-w-0 flex-1 rounded-3xl border-0 bg-surface px-4 py-2.5 text-base text-ink shadow-soft outline-none placeholder:text-ink-faint"
-                placeholder={selectedId ? t("chat.yourMsg") : t("chat.pick")}
-                value={draft}
-                disabled={!selectedId}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  if (selectedId) emitTyping(selectedId, e.target.value.length > 0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    if (mentionHits[0]) {
-                      setDraft((value) => insertMention(value, mentionHits[0].name));
-                      return;
-                    }
-                    void onSend();
-                  }
-                }}
-              />
-              {draft.trim() ? (
-                <button
-                  type="submit"
-                  disabled={!selectedId}
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-500 text-white shadow-lift"
-                  aria-label={t("chat.send")}
-                >
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                    <path d="M3.4 20.6 21 12 3.4 3.4l2 7.2L16 12l-10.6 1.4-2 7.2Z" />
-                  </svg>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!selectedId}
-                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-500 text-lg text-white disabled:opacity-40"
-                  aria-label={t("chat.voice")}
-                  onClick={() => setRecording(true)}
-                >
-                  🎤
-                </button>
-              )}
-            </form>
-            )}
+              reply={
+                replyTo
+                  ? { sender: chatSenderLabel(replyTo), content: replyTo.content || t("chat.attach") }
+                  : null
+              }
+              onCancelReply={() => setReplyTo(null)}
+              mentions={mentionHits.map((m) => ({ id: String(m.id), name: m.name }))}
+              onMention={(name) => {
+                setDraft((value) => insertMention(value, name));
+                inputRef.current?.focus();
+              }}
+              onSend={() => void onSend()}
+              onSendFile={onSendFile}
+              onPosted={(created) => {
+                const message = created as ChatMessage | null;
+                if (message?.id) setHistory((prev) => [...prev, message]);
+              }}
+            />
           </footer>
         </section>
       </div>

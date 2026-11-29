@@ -1,5 +1,6 @@
 "use client";
 
+import { MButton, SwitchRow } from "@/components/mobile/form";
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { Btn } from "@/lib/ui";
@@ -167,18 +168,14 @@ export function SessionLockSettings() {
   };
 
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-ink-mute">{t("security.lockHint")}</p>
-      {enabled ? (
-        <Btn variant="secondary" disabled={busy} onClick={disable}>
-          {t("security.disable")}
-        </Btn>
-      ) : (
-        <Btn disabled={busy} onClick={() => void enable()}>
-          {t("security.enable")}
-        </Btn>
-      )}
-      {msg ? <p className="text-xs text-mint-700">{msg}</p> : null}
+    <div>
+      <SwitchRow
+        title={t("security.lockTitle")}
+        subtitle={msg ?? t("security.lockHint")}
+        checked={enabled}
+        disabled={busy}
+        onChange={(next) => (next ? void enable() : disable())}
+      />
     </div>
   );
 }
@@ -257,13 +254,13 @@ export function WebPushSettings() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-ink-mute">{t("security.pushHint")}</p>
-      <Btn disabled={busy || status === "on" || status === "unsupported"} onClick={() => void enable()}>
+      <MButton variant="outlined" className="w-full" disabled={busy || status === "on" || status === "unsupported"} onClick={() => void enable()}>
         {status === "on"
           ? t("security.pushOn")
           : status === "unsupported"
             ? t("security.unsupported")
             : t("security.pushEnable")}
-      </Btn>
+      </MButton>
       {status === "denied" ? (
         <p className="text-xs text-brand-600">{t("security.pushDenied")}</p>
       ) : null}

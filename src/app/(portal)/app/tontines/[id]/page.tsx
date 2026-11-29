@@ -1,25 +1,24 @@
 "use client";
 
+/** `TontineDetailScreen` (app Android). */
+
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useBff } from "@/lib/use-bff";
-import { useAction } from "@/lib/use-action";
+import { useGuarded, type Outcome } from "@/lib/use-guarded";
+import { bffFetch } from "@/lib/bff-fetch";
 import { normalizeList } from "@/lib/portal-api";
-import {
-  Alert,
-  Btn,
-  EmptyState,
-  Field,
-  inputClass,
-  money,
-  Panel,
-  SegmentedTabs,
-} from "@/lib/ui";
+import { money } from "@/lib/ui";
+import { cx } from "@/lib/cx";
 import { markChecklist } from "@/lib/retention";
 import { useI18n } from "@/lib/i18n/context";
-import { memberUserId, tontinePermissions } from "@/lib/tontine";
+import { memberUserId, pendingPayers, tontinePermissions } from "@/lib/tontine";
+import { displayCurrency } from "@/lib/mm-market";
+import { useMarketCountry } from "@/lib/use-market-country";
+import { memberDisplayName } from "@/lib/member-display";
+import { useTrustBatch } from "@/lib/use-trust-batch";
 import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { AscaPanel, type AscaOverview } from "@/components/mobile/asca-panel";
 import { TontinePayScreen } from "@/components/mobile/tontine-pay-screen";
@@ -28,29 +27,32 @@ import {
   TontineBadge,
   TontineHeaderCard,
 } from "@/components/mobile/tontine";
+import {
+  DisburseSheet,
+  ManageRound,
+  OrderSheet,
+  PayoutStatusLine,
+  Sheet,
+  VotesSheet,
+  type Payout,
+  type RoundPayment,
+} from "@/components/mobile/tontine-round";
+import { CardSkeletons } from "@/components/mobile/material";
+import { MButton } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
 import { LocalDataHint } from "@/components/offline-ui";
 import { MemberAvatar } from "@/components/member-avatar";
 import { MemberTrustBadge } from "@/components/member-trust-badge";
-import { useTrustBatch } from "@/lib/use-trust-batch";
-import { memberDisplayName } from "@/lib/member-display";
-import { MmPayFields } from "@/components/mm-pay-fields";
 import { InviteLinkPanel } from "@/components/invite-link-panel";
-import {
-  marketDial,
-  providerOptionKey,
-  providersPath,
-  railSlug,
-  retargetPhone,
-  type MmProvider,
-} from "@/lib/mm-market";
-import { displayCurrency } from "@/lib/mm-market";
-import { useMarketCountry } from "@/lib/use-market-country";
 
 type Member = {
   id?: string;
   userId?: string;
   role?: string;
   status?: string;
+  seatNumber?: number | null;
+  paidOnTime?: number;
+  missed?: number;
   user?: {
     id?: string;
     firstName?: string;
@@ -92,10 +94,85 @@ type TontineDetail = {
   memberships?: Member[];
   members?: Member[];
   rounds?: Round[];
-  seatOrder?: string[];
-  order?: string[];
 };
 
+
+type Dialog =
+  | "menu"
+  | "manage"
+  | "vote"
+  | "order"
+  | "votes"
+  | { disburse: number }
+  | { round: number };
+
+const DISCUSS =
+  "flex min-h-12 flex-1 items-center justify-center rounded-full bg-[var(--secondary-container)] px-3 text-sm font-semibold text-[color:var(--on-secondary-container)]";
+
+function Accordion({
+  title,
+  action,
+  open,
+  onToggle,
+}: {
+  title: string;
+  action: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="flex min-h-12 w-full items-center justify-between gap-3 px-1 text-left"
+    >
+      <span className="text-base font-semibold text-ink">{title}</span>
+      <span className="text-xs font-semibold text-brand-600">{action}</span>
+    </button>
+  );
+}
+
+/** Historique d'un tour : versements et décaissements. */
+function RoundHistory({
+  tontineId,
+  round,
+  currency,
+  labelFor,
+}: {
+  tontineId: string;
+  round: Round & { index: number };
+  currency: string;
+  labelFor: (userId?: string | null) => string;
+}) {
+  const { t } = useI18n();
+  const paid = useBff<unknown>(`/tontines/${tontineId}/rounds/${round.index}/contributions`);
+  const payouts = useBff<unknown>(round.id ? `/tontine-rounds/${round.id}/payouts` : null);
+  const rows = normalizeList<RoundPayment>(paid.data, ["items", "contributions", "data"]);
+  const outs = normalizeList<Payout>(payouts.data, ["items", "payouts", "data"]);
+  return (
+    <>
+      {paid.loading ? <p className="text-sm text-ink-mute">{t("common.loading")}</p> : null}
+      {paid.error ? <Notice tone="error">{paid.error}</Notice> : null}
+      {!paid.loading && !paid.error && rows.length === 0 ? (
+        <p className="text-sm text-ink-mute">{t("tontines.noPayouts")}</p>
+      ) : null}
+      <ul className="divide-y divide-[var(--outline-variant)]">
+        {rows.map((p, i) => (
+          <li key={p.id ?? i} className="flex justify-between gap-3 py-2 text-sm">
+            <span className="min-w-0 truncate text-ink">{labelFor(p.payerUserId ?? p.userId)}</span>
+            <span className="shrink-0 text-ink-mute">
+              {[p.status, p.method].filter(Boolean).join(" · ")}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {outs.map((p, i) => (
+        <PayoutStatusLine key={p.id ?? i} payout={p} currency={currency} />
+      ))}
+    </>
+  );
+}
 
 export default function TontineDetailPage() {
   const params = useParams();
@@ -105,23 +182,16 @@ export default function TontineDetailPage() {
   const openPayOnLaunch =
     search.get("openPay") === "1" || search.get("openPay") === "true";
   const { data: session } = useSession();
-  const canPay = Boolean(session?.user);
-  const action = useAction();
   const { t } = useI18n();
 
   const detail = useBff<TontineDetail>(id ? `/tontines/${id}` : null);
-  const payMarket = useMarketCountry(detail.data?.country);
-  const rounds = useBff<unknown>(id ? `/tontines/${id}/rounds` : null);
-  const disburseProviders = useBff<unknown>(
-    canPay && payMarket.country
-      ? providersPath(payMarket.country, "disbursement")
-      : null,
-  );
-
   const ton = detail.data;
+  const payMarket = useMarketCountry(ton?.country);
+  const rounds = useBff<unknown>(id ? `/tontines/${id}/rounds` : null);
   const asca = useBff<AscaOverview>(
     id && ton?.type === "asca" ? `/tontines/${id}/asca` : null,
   );
+  const settings = useBff<{ mutedTontines?: string[] }>("/notifications/settings");
   const members = useMemo(
     () =>
       ton?.memberships ??
@@ -129,96 +199,48 @@ export default function TontineDetailPage() {
       normalizeList<Member>(ton, ["memberships", "members"]),
     [ton],
   );
-
-  const seatTaken = members.filter((m) =>
-    ["invited", "accepted", "active"].includes((m.status ?? "").toLowerCase()),
-  ).length;
-  const seatAccepted = members.filter((m) =>
-    ["accepted", "active"].includes((m.status ?? "").toLowerCase()),
-  ).length;
-  const seatLimit = ton?.seats ?? 0;
-  const seatsFull = seatLimit > 0 && seatTaken >= seatLimit;
-  const rosterReady =
-    seatLimit > 0 &&
-    seatAccepted === seatLimit &&
-    (ton?.status === "recruiting" || ton?.status === "draft");
-
-  const trustByUser = useTrustBatch(
-    members.map((m) => m.userId ?? m.user?.id ?? m.id),
-  );
-
-  const memberNameByUserId = useMemo(() => {
-    const map = new Map<string, Member>();
-    for (const m of members) {
-      const uid = m.userId ?? m.user?.id ?? m.id;
-      if (uid) map.set(uid, m);
-    }
-    return map;
-  }, [members]);
-
-  const labelForUserId = (userId?: string | null) => {
-    if (!userId) return t("common.member");
-    const m = memberNameByUserId.get(userId);
-    return memberDisplayName(m ?? { userId }, t("common.member"));
-  };
   const roundList = useMemo(() => {
-    if (ton?.rounds?.length) return ton.rounds;
-    return normalizeList<Round>(rounds.data, ["items", "rounds", "data"]);
+    const list = ton?.rounds?.length
+      ? ton.rounds
+      : normalizeList<Round>(rounds.data, ["items", "rounds", "data"]);
+    return list.map((r, i) => ({ ...r, index: r.index ?? i }));
   }, [ton, rounds.data]);
 
-  const disburseProviderList = useMemo(
-    () =>
-      normalizeList<MmProvider>(
-        disburseProviders.data,
-        ["items", "providers", "data"],
-      ),
-    [disburseProviders.data],
-  );
-
-  const [inviteUserId, setInviteUserId] = useState("");
-  const [portalOrigin, setPortalOrigin] = useState("");
-  const [searchQ, setSearchQ] = useState("");
-  const [searchHits, setSearchHits] = useState<
-    Array<{ id?: string; firstName?: string; lastName?: string; email?: string }>
-  >([]);
-  const [paying, setPaying] = useState(false);
-  const [disburseRound, setDisburseRound] = useState<number | null>(null);
-  const [disburseMethod, setDisburseMethod] = useState("mobile_money");
-  const [disbursePhone, setDisbursePhone] = useState("");
-  const [disburseProvider, setDisburseProvider] = useState("");
-  const [orderIds, setOrderIds] = useState<string[]>([]);
-  const [voteOrder, setVoteOrder] = useState<string[]>([]);
-  const [votesData, setVotesData] = useState<unknown>(null);
-  const [roundIndexView, setRoundIndexView] = useState<number | null>(null);
-  const [roundPayments, setRoundPayments] = useState<unknown[]>([]);
-  const [roundPayouts, setRoundPayouts] = useState<unknown[]>([]);
-  const [tab, setTab] = useState<"overview" | "rounds" | "people" | "setup">("rounds");
-  const dial = payMarket.country ? marketDial(payMarket.country) : "";
-
-  useEffect(() => {
-    setPortalOrigin(window.location.origin);
-  }, []);
-
-  useEffect(() => {
-    const keys = disburseProviderList.map(providerOptionKey).filter(Boolean);
-    if (keys.length && !keys.includes(disburseProvider)) {
-      setDisburseProvider(keys[0]);
-    }
-  }, [disburseProviderList, disburseProvider]);
-
-  useEffect(() => {
-    if (!dial) return;
-    setDisbursePhone((value) => retargetPhone(value, dial));
-  }, [dial]);
-
-  useEffect(() => {
-    markChecklist("opened_tontine");
-  }, []);
-
+  const trustByUser = useTrustBatch(members.map((m) => memberUserId(m)));
   const openRound =
     roundList.find((r) => String(r.status).toLowerCase() === "open") ?? null;
   const userId = session?.user?.id ?? "";
   const perms = tontinePermissions(ton ?? {}, members, openRound, userId);
+
+  const openPayments = useBff<unknown>(
+    openRound ? `/tontines/${id}/rounds/${openRound.index}/contributions` : null,
+  );
+  const openPayouts = useBff<unknown>(
+    openRound?.id && perms.isMember ? `/tontine-rounds/${openRound.id}/payouts` : null,
+  );
+  const contributions = normalizeList<RoundPayment>(openPayments.data, ["items", "contributions", "data"]);
+  const latestPayout = normalizeList<Payout>(openPayouts.data, ["items", "payouts", "data"])[0];
+  const pending =
+    openRound && openPayments.data
+      ? pendingPayers(members, contributions, openRound.beneficiaryUserId)
+      : [];
+
+  const [paying, setPaying] = useState(false);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [showInvite, setShowInvite] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
+  const [showRounds, setShowRounds] = useState(false);
+  const [searchQ, setSearchQ] = useState("");
+  const [searchHits, setSearchHits] = useState<
+    { id?: string; firstName?: string; lastName?: string; email?: string }[]
+  >([]);
+  const [inviteUserId, setInviteUserId] = useState("");
+  const [portalOrigin, setPortalOrigin] = useState("");
+
+  useEffect(() => {
+    setPortalOrigin(window.location.origin);
+    markChecklist("opened_tontine");
+  }, []);
 
   // `?openPay=1` (notification, lien) ouvre le paiement du tour en cours.
   useEffect(() => {
@@ -229,195 +251,115 @@ export default function TontineDetailPage() {
     void detail.refresh();
     void rounds.refresh();
     void asca.refresh();
+    void openPayments.refresh();
+    void openPayouts.refresh();
+  };
+  const action = useGuarded(reload);
+  const searching = useGuarded(() => undefined);
+
+  const labelForUserId = (uid?: string | null) => {
+    if (!uid) return t("common.member");
+    const member = members.find((m) => memberUserId(m) === uid);
+    return memberDisplayName(member ?? { userId: uid }, t("common.member"));
   };
 
-  const memberUserIds = useMemo(
-    () =>
-      members
-        .map((m) => m.userId ?? m.user?.id)
-        .filter((x): x is string => !!x),
-    [members],
-  );
+  const post = (path: string, success: string, body?: unknown, method = "POST") =>
+    action.run(
+      () =>
+        bffFetch(`/tontines/${id}${path}`, {
+          method,
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      success,
+    );
 
-  const ensureOrderSeed = () => {
-    const seeded = ton?.seatOrder ?? ton?.order ?? memberUserIds;
-    setOrderIds([...seeded]);
-    setVoteOrder([...seeded]);
+  const open = (next: Dialog) => {
+    action.setMessage(null);
+    setDialog(next);
+  };
+  const close = () => !action.busy && setDialog(null);
+  const sheetError = action.message?.tone === "error" ? action.message.text : null;
+
+  /**
+   * Envoi depuis une feuille : elle reste ouverte sur un refus à corriger, et
+   * se ferme sinon (un envoi incertain ne doit pas pouvoir être relancé).
+   */
+  const fromSheet = async (task: Promise<Outcome>) => {
+    const outcome = await task;
+    if (outcome === "ok" || outcome === "unknown") setDialog(null);
   };
 
-  const saveOrder = () =>
-    void action.mutate(
-      `/tontines/${id}/order`,
-      { method: "POST", body: JSON.stringify({ order: orderIds }) },
-      { success: t("tontines.okOrder"), onDone: reload },
+  const accept = () => void post("/members/me/accept", t("tontines.okAccepted"));
+  const leave = async () => {
+    setDialog(null);
+    const outcome = await post("/members/me", t("tontines.okLeft"), undefined, "DELETE");
+    if (outcome === "ok") router.push("/app/tontines");
+  };
+  const confirmLeave = () => {
+    if (window.confirm(`${t("m.tontine_more_leave")} ?`)) void leave();
+  };
+  const start = () => {
+    setDialog(null);
+    void post("/start", t("tontines.okStarted"));
+  };
+  const cancel = () => {
+    if (!window.confirm(t("tontines.confirmCancel"))) return;
+    setDialog(null);
+    void post("/cancel", t("tontines.okCancelled"));
+  };
+  const attest = (uid: string) => {
+    if (!openRound) return;
+    const name = labelForUserId(uid);
+    if (!window.confirm(t("m.tontine_attest_cash_dialog_message_named", { a: name }))) return;
+    void post(`/rounds/${openRound.index}/contributions`, t("tontines.okAttest"), {
+      payerUserId: uid,
+      method: "cash",
+    }).then((o) => o === "ok" && markChecklist("paid_or_cotised"));
+  };
+  const approve = (payoutId: string) => {
+    if (!window.confirm(`${t("m.tontine_payout_approve")} ?`)) return;
+    void action.run(
+      () => bffFetch(`/payouts/${payoutId}/approve`, { method: "POST", body: "{}" }),
+      t("m.tontine_payout_status_approved"),
     );
+  };
+  const complete = () => {
+    if (!openRound || !window.confirm(`${t("m.tontine_more_complete_round")} ?`)) return;
+    setDialog(null);
+    void post(`/rounds/${openRound.index}/complete`, t("tontines.okClosed"));
+  };
 
-  const submitVote = () =>
-    void action.mutate(
-      `/tontines/${id}/votes`,
-      { method: "POST", body: JSON.stringify({ order: voteOrder }) },
-      { success: t("tontines.okVote") },
-    );
-
-  const loadVotes = () =>
+  const muted = settings.data?.mutedTontines?.includes(id) ?? false;
+  const toggleMute = () => {
+    const current = settings.data?.mutedTontines ?? [];
+    setDialog(null);
     void action.run(async () => {
-      const data = await import("@/lib/bff-fetch").then(({ bffFetch }) =>
-        bffFetch(`/tontines/${id}/votes`),
-      );
-      setVotesData(data);
-      return data;
-    }, { success: t("tontines.okVotes") });
-
-  const loadRoundPayments = (index: number) =>
-    void action.run(async () => {
-      const data = await import("@/lib/bff-fetch").then(({ bffFetch }) =>
-        bffFetch<unknown>(
-          `/tontines/${id}/rounds/${index}/contributions`,
-        ),
-      );
-      setRoundIndexView(index);
-      setRoundPayments(
-        Array.isArray(data)
-          ? data
-          : normalizeList(data, ["items", "contributions", "data"]),
-      );
-      const round = roundList.find((r) => (r.index ?? -1) === index) ?? roundList[index];
-      if (round?.id) {
-        try {
-          const { bffFetch } = await import("@/lib/bff-fetch");
-          const po = await bffFetch<unknown>(
-            `/tontine-rounds/${round.id}/payouts`,
-          );
-          setRoundPayouts(
-            Array.isArray(po)
-              ? po
-              : normalizeList(po, ["items", "payouts", "data"]),
-          );
-        } catch {
-          setRoundPayouts([]);
-        }
-      } else {
-        setRoundPayouts([]);
-      }
-      return data;
-    }, { success: t("tontines.payoutsTitle", { n: index }) });
-
-  const moveInList = (
-    list: string[],
-    index: number,
-    dir: -1 | 1,
-    setter: (v: string[]) => void,
-  ) => {
-    const next = [...list];
-    const j = index + dir;
-    if (j < 0 || j >= next.length) return;
-    [next[index], next[j]] = [next[j], next[index]];
-    setter(next);
+      await bffFetch("/notifications/settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          mutedTontines: muted ? current.filter((x) => x !== id) : [...current, id],
+        }),
+      });
+      await settings.refresh();
+    }, t("common.success"));
   };
 
   const searchUsers = () =>
-    void action.run(async () => {
-      const data = await import("@/lib/bff-fetch").then(({ bffFetch }) =>
-        bffFetch<unknown>(`/users/search?q=${encodeURIComponent(searchQ)}`),
-      );
-      setSearchHits(
-        normalizeList(data, ["items", "users", "data", "results"]),
-      );
-      return data;
+    void searching.run(async () => {
+      const data = await bffFetch<unknown>(`/users/search?q=${encodeURIComponent(searchQ)}`);
+      setSearchHits(normalizeList(data, ["items", "users", "data", "results"]));
+    });
+  const invite = () =>
+    void post("/members", t("tontines.okInvite"), { userId: inviteUserId }).then((o) => {
+      if (o !== "ok") return;
+      markChecklist("invited_someone");
+      setInviteUserId("");
+      setSearchHits([]);
     });
 
-  const invite = () =>
-    void action.mutate(
-      `/tontines/${id}/members`,
-      { method: "POST", body: JSON.stringify({ userId: inviteUserId }) },
-      { success: t("tontines.okInvite"), onDone: () => { markChecklist("invited_someone"); reload(); } },
-    );
+  if (!id) return <Notice tone="error">{t("pots.missingId")}</Notice>;
 
-  const accept = () =>
-    void action.mutate(
-      `/tontines/${id}/members/me/accept`,
-      { method: "POST" },
-      { success: t("tontines.okAccepted"), onDone: reload },
-    );
-
-  const leave = () =>
-    void action.mutate(
-      `/tontines/${id}/members/me`,
-      { method: "DELETE" },
-      {
-        success: t("tontines.okLeft"),
-        onDone: () => router.push("/app/tontines"),
-      },
-    );
-
-  const start = () =>
-    void action.mutate(
-      `/tontines/${id}/start`,
-      { method: "POST" },
-      { success: t("tontines.okStarted"), onDone: reload },
-    );
-
-  const cancel = () => {
-    if (!confirm(t("tontines.confirmCancel"))) return;
-    void action.mutate(
-      `/tontines/${id}/cancel`,
-      { method: "POST" },
-      { success: t("tontines.okCancelled"), onDone: reload },
-    );
-  };
-
-  const attest = (index: number, uid: string) =>
-    void action.mutate(
-      `/tontines/${id}/rounds/${index}/contributions`,
-      {
-        method: "POST",
-        body: JSON.stringify({ payerUserId: uid, method: "cash" }),
-      },
-      { success: t("tontines.okAttest"), onDone: () => { markChecklist("paid_or_cotised"); reload(); } },
-    );
-
-  const completeRound = (index: number) =>
-    void action.mutate(
-      `/tontines/${id}/rounds/${index}/complete`,
-      { method: "POST" },
-      { success: t("tontines.okClosed"), onDone: reload },
-    );
-
-  const disburse = () => {
-    if (disburseRound == null) return;
-    const destination =
-      disburseMethod === "mobile_money"
-        ? { provider: railSlug(disburseProvider), phone: disbursePhone }
-        : disburseMethod === "cash"
-          ? { handlerName: "Cash desk", notes: "Remise en main propre" }
-          : {
-              iban: "BI00",
-              bankName: "Banque",
-              accountHolder: "Bénéficiaire",
-            };
-    void action.mutate(
-      `/tontines/${id}/rounds/${disburseRound}/disburse`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          method: disburseMethod,
-          destination,
-          reason: "Décaissement tour tontine",
-        }),
-      },
-      {
-        success: t("tontines.okDisburse"),
-        onDone: () => {
-          setDisburseRound(null);
-          reload();
-        },
-      },
-    );
-  };
-
-  if (!id) return <Alert tone="rose">{t("pots.missingId")}</Alert>;
-
-  if (paying && ton && openRound?.index != null) {
+  if (paying && ton && openRound) {
     return (
       <TontinePayScreen
         tontineId={id}
@@ -434,546 +376,338 @@ export default function TontineDetailPage() {
     );
   }
 
+  const currency = displayCurrency(ton?.currency, ton?.country);
+  const country = payMarket.country || ton?.country || "";
+  const seated = members
+    .filter((m) => ["accepted", "active"].includes((m.status ?? "").toLowerCase()))
+    .sort((a, b) => (a.seatNumber ?? 999) - (b.seatNumber ?? 999));
+  const seatedIds = seated.map(memberUserId).filter(Boolean);
+  const seats = ton?.seats ?? 0;
+  const code = ton?.invitationCode ?? ton?.inviteCode ?? ton?.joinCode ?? "";
+  const disbursing =
+    dialog && typeof dialog === "object" && "disburse" in dialog
+      ? roundList.find((r) => r.index === dialog.disburse)
+      : undefined;
+  const history =
+    dialog && typeof dialog === "object" && "round" in dialog
+      ? roundList.find((r) => r.index === dialog.round)
+      : undefined;
+
+  const menu: [boolean, string, () => void, boolean?][] = [
+    [Boolean(settings.data), t(muted ? "m.tontine_notifications_unmute" : "m.tontine_notifications_mute"), toggleMute],
+    [perms.canManageRound, t("m.tontine_more_manage_round"), () => open("manage")],
+    [perms.canVote, t("m.tontine_more_vote"), () => open("vote")],
+    [perms.canAssignOrder, t("m.parity_c_order_menu"), () => open("order")],
+    [perms.canSeeVotes, t("m.parity_c_votes_menu"), () => open("votes")],
+    [perms.canStart, t("m.tontine_more_start"), start, !perms.rosterComplete],
+    [perms.canDisburse && !!openRound, t("m.tontine_more_disburse"), () => open({ disburse: openRound!.index })],
+    [perms.canManageRound, t("m.tontine_more_complete_round"), complete],
+    [perms.canLeave && !perms.isInvited, t("m.tontine_more_leave"), confirmLeave],
+    [perms.canCancel, t("m.tontine_more_cancel"), cancel],
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-2xl space-y-3">
       <LocalDataHint show={detail.fromCache || rounds.fromCache} />
       <TopAppBar
-        title={t("m.tontine_detail_title_fallback")}
+        title={ton?.title ?? ton?.name ?? t("m.tontine_detail_title_fallback")}
         back="/app/tontines"
         actions={
-          <button type="button" onClick={reload} aria-label={t("common.refresh")} className="inline-flex h-12 w-12 items-center justify-center">
-            <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-              <path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
-            </svg>
-          </button>
+          <>
+            <button type="button" onClick={reload} aria-label={t("common.refresh")} className="inline-flex h-12 w-12 items-center justify-center text-xl">
+              ↻
+            </button>
+            {ton ? (
+              <button type="button" onClick={() => open("menu")} aria-label={t("nav.more")} aria-haspopup="dialog" className="inline-flex h-12 w-12 items-center justify-center text-2xl">
+                ⋮
+              </button>
+            ) : null}
+          </>
         }
       />
 
-      {(action.error || action.success) && (
-        <Alert tone={action.error ? "rose" : "teal"}>
-          {action.error ?? action.success}
-        </Alert>
-      )}
-      {detail.loading && <p className="text-sm text-brand-600">{t("common.loading")}</p>}
-      {detail.error && <Alert>{detail.error}</Alert>}
+      {action.message && dialog === null ? (
+        <Notice tone={action.message.tone}>{action.message.text}</Notice>
+      ) : null}
+      {detail.loading ? <CardSkeletons /> : null}
+      {detail.error ? <Notice tone="error">{detail.error}</Notice> : null}
 
-      {ton && (
+      {ton ? (
         <>
           {perms.isInvited ? (
-            <InvitationBanner busy={action.busy} onAccept={accept} onDecline={leave} />
+            <InvitationBanner busy={action.busy} onAccept={accept} onDecline={() => void leave()} />
           ) : null}
           <TontineHeaderCard
             tontine={ton}
             acceptedCount={perms.acceptedCount}
-            showCode={perms.canInvite}
+            showCode={!perms.isInvited && (perms.isMember || perms.isAdmin)}
           />
-          <div className="flex gap-2">
-            {perms.canOpenChat ? (
-              <Link
-                href={`/app/chat?room=${ton.chatRoomId}`}
-                onClick={() => markChecklist("joined_chat")}
-                className="flex min-h-12 flex-1 items-center justify-center rounded-full bg-[var(--secondary-container)] text-sm font-semibold text-[color:var(--on-secondary-container)]"
-              >
-                {t("m.social_action_discuss")}
-              </Link>
-            ) : null}
-            {perms.canPay ? (
-              <button
-                type="button"
-                onClick={() => setPaying(true)}
-                className="min-h-12 flex-1 rounded-full bg-brand-500 text-sm font-semibold text-white"
-              >
-                {t("m.tontine_action_pay_short")}
-              </button>
-            ) : null}
-          </div>
 
-          {(() => {
-            const code = ton.invitationCode ?? ton.inviteCode ?? ton.joinCode ?? "";
-            const open =
-              !ton.status || ton.status === "recruiting" || ton.status === "draft";
-            if (!code || !open || !perms.canInvite) return null;
-            const inviteUrl = portalOrigin ? `${portalOrigin}/invite/${code}` : null;
-            const title = ton.title ?? ton.name ?? t("invite.circle");
-            return (
-              <Panel title={t("invite.title")}>
-                <InviteLinkPanel
-                  hint={t("invite.shareHintTontine")}
-                  url={inviteUrl}
-                  busy={!inviteUrl}
-                  shareText={t("invite.shareText", {
-                    title,
-                    url: inviteUrl ?? "",
-                  })}
-                  otherLabel={t("invite.otherMember")}
-                >
-                  <Field label={t("tontines.searchMember")}>
-                    <div className="flex gap-2">
-                      <input
-                        className={inputClass}
-                        value={searchQ}
-                        onChange={(e) => setSearchQ(e.target.value)}
-                        placeholder={t("tontines.searchPlaceholder")}
-                      />
-                      <Btn
-                        variant="secondary"
-                        disabled={!searchQ.trim() || action.busy}
-                        onClick={searchUsers}
-                      >
-                        {t("tontines.searchBtn")}
-                      </Btn>
-                    </div>
-                  </Field>
-                  {searchHits.length > 0 && (
-                    <ul className="max-h-40 space-y-1 overflow-auto text-sm">
-                      {searchHits.map((u) => (
-                        <li key={u.id}>
-                          <button
-                            type="button"
-                            className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-brand-50"
-                            onClick={() => {
-                              if (u.id) setInviteUserId(u.id);
-                            }}
-                          >
-                            {`${u.firstName ?? ""} ${u.lastName ?? ""}`.trim() ||
-                              u.email ||
-                              u.id}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <Field label={t("tontines.userIdInvite")}>
-                    <input
-                      className={inputClass}
-                      value={inviteUserId}
-                      onChange={(e) => setInviteUserId(e.target.value)}
-                    />
-                  </Field>
-                  <Btn
-                    disabled={!inviteUserId || action.busy || seatsFull}
-                    onClick={invite}
-                  >
-                    {t("common.invite")}
-                  </Btn>
-                </InviteLinkPanel>
-              </Panel>
-            );
-          })()}
+          {perms.canOpenChat || perms.canPay || perms.canInvite ? (
+            <div className="flex gap-2">
+              {perms.canOpenChat ? (
+                <Link href={`/app/chat?room=${ton.chatRoomId}`} onClick={() => markChecklist("joined_chat")} className={DISCUSS}>
+                  {t("m.social_action_discuss")}
+                </Link>
+              ) : null}
+              {perms.canPay ? (
+                <button type="button" onClick={() => setPaying(true)} className="min-h-12 flex-1 rounded-full bg-brand-500 text-sm font-semibold text-white">
+                  {t("m.tontine_action_pay_short")}
+                </button>
+              ) : null}
+              {perms.canInvite ? (
+                <button type="button" aria-expanded={showInvite} onClick={() => setShowInvite((v) => !v)} className="min-h-12 flex-1 rounded-full border border-[var(--outline-variant)] bg-surface text-sm font-semibold text-brand-600">
+                  {t("common.invite")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
-          {ton.type === "asca" && (
+          {perms.canInvite && showInvite ? (
+            <section className="m-card space-y-3 p-4">
+              <InviteLinkPanel
+                hint={t("invite.shareHintTontine")}
+                url={portalOrigin && code ? `${portalOrigin}/invite/${code}` : null}
+                busy={!portalOrigin}
+                shareText={t("invite.shareText", {
+                  title: ton.title ?? ton.name ?? t("invite.circle"),
+                  url: portalOrigin ? `${portalOrigin}/invite/${code}` : "",
+                })}
+                otherLabel={t("invite.otherMember")}
+              >
+                <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (searchQ.trim()) searchUsers(); }}>
+                  <input className="m-input" aria-label={t("tontines.searchMember")} placeholder={t("tontines.searchPlaceholder")} value={searchQ} onChange={(e) => setSearchQ(e.target.value)} />
+                  <MButton type="submit" variant="outlined" disabled={!searchQ.trim() || searching.busy}>
+                    {t("tontines.searchBtn")}
+                  </MButton>
+                </form>
+                {searching.message ? <Notice tone="error">{searching.message.text}</Notice> : null}
+                <ul className="max-h-48 overflow-auto">
+                  {searchHits.map((u) => (
+                    <li key={u.id}>
+                      <button type="button" aria-pressed={inviteUserId === u.id} onClick={() => setInviteUserId(u.id ?? "")} className={cx("min-h-11 w-full rounded-lg px-3 text-left text-sm text-ink", inviteUserId === u.id && "bg-brand-50")}>
+                        {`${u.firstName ?? ""} ${u.lastName ?? ""}`.trim() || u.email || u.id}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <label className="block text-xs text-ink-mute">
+                  {t("m.tontine_invite_user_id_label")}
+                  <input className="m-input mt-1" value={inviteUserId} onChange={(e) => setInviteUserId(e.target.value.trim())} />
+                </label>
+                <MButton className="w-full" disabled={!inviteUserId || action.busy} onClick={invite}>
+                  {t("m.tontine_invite_submit")}
+                </MButton>
+              </InviteLinkPanel>
+            </section>
+          ) : null}
+
+          {ton.type === "asca" ? (
             <AscaPanel
               tontineId={id}
-              currency={displayCurrency(ton.currency, ton.country)}
-              country={payMarket.country || ton.country || ""}
+              currency={currency}
+              country={country}
               active={ton.status?.toLowerCase() === "active"}
               isMember={perms.isMember && !perms.isInvited}
               isAdmin={perms.isAdmin}
               userId={userId}
-              memberIds={members
-                .filter((m) => ["accepted", "active"].includes((m.status ?? "").toLowerCase()))
-                .map(memberUserId)
-                .filter(Boolean)}
+              memberIds={seatedIds}
               labelFor={labelForUserId}
               overview={asca.data}
               loading={asca.loading}
               error={asca.error}
               onChanged={reload}
             />
-          )}
+          ) : null}
 
-          <SegmentedTabs
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { id: "rounds", label: t("tontines.tabRounds"), hint: t("tontines.tabRoundsHint") },
-              { id: "people", label: t("tontines.tabMembers"), hint: t("tontines.tabMembersHint") },
-              { id: "overview", label: t("tontines.tabActions"), hint: t("tontines.tabActionsHint") },
-              { id: "setup", label: t("tontines.tabOrder"), hint: t("tontines.tabOrderHint") },
-            ]}
-          />
+          {perms.isMember && ton.orderStrategy === "vote" && !perms.rosterComplete && ["recruiting", "draft"].includes((ton.status ?? "").toLowerCase()) ? (
+            <p className="px-1 text-xs text-ink-mute">
+              {t("m.tontine_vote_when_full", { a: perms.acceptedCount, b: seats })}
+            </p>
+          ) : null}
+          {perms.canVote ? (
+            <MButton variant="outlined" className="w-full" onClick={() => open("vote")}>
+              {t("m.tontine_detail_vote_rotation")}
+            </MButton>
+          ) : null}
 
-          {tab === "overview" && (
-            <div className="space-y-4">
-          <Panel title={t("tontines.tabActions")}>
-            <div className="flex flex-wrap gap-2">
-              {perms.isInvited ? (
-                <Btn variant="secondary" onClick={accept} disabled={action.busy}>
-                  {t("m.tontine_detail_accept_invitation")}
-                </Btn>
-              ) : null}
-              {perms.canStart ? (
-                <Btn onClick={start} disabled={action.busy || !rosterReady}>
-                  {t("m.tontine_more_start")}
-                </Btn>
-              ) : null}
-              {perms.canCancel ? (
-                <Btn variant="danger" onClick={cancel} disabled={action.busy}>
-                  {t("m.tontine_more_cancel")}
-                </Btn>
-              ) : null}
-              {perms.canLeave ? (
-                <Btn variant="ghost" onClick={leave} disabled={action.busy}>
-                  {t("m.tontine_more_leave")}
-                </Btn>
-              ) : null}
-            </div>
-          </Panel>
-            </div>
-          )}
-
-          {tab === "people" && (
-            <div className="space-y-4">
-            <Panel title={`${t("tontines.tabMembers")} (${members.length})`}>
-              {seatLimit > 0 ? (
-                <p className="mb-2 text-xs font-semibold text-ink-mute">
-                  {t("tontines.seatCap", { taken: seatTaken, seats: seatLimit })}
-                  {rosterReady ? ` · ${t("tontines.startCycle")}` : ""}
-                </p>
-              ) : null}
-              {members.length === 0 ? (
-                <EmptyState>{t("tontines.noMembers")}</EmptyState>
-              ) : (
-                <ul className="divide-y divide-brand-100">
-                  {members.map((m, i) => {
-                    const uid = m.userId ?? m.user?.id ?? m.id;
-                    const label = memberDisplayName(
-                      m,
-                      t("tontines.memberN", { n: i + 1 }),
-                    );
-                    return (
-                      <li
-                        key={uid ?? i}
-                        className="flex items-center justify-between gap-2 py-2 text-sm"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <MemberAvatar
-                            name={label}
-                            avatarUrl={m.user?.avatar}
-                            size="sm"
-                            trustRing={
-                              !!(
-                                (uid && trustByUser[uid]?.currentStreak) ||
-                                (uid && trustByUser[uid]?.level)
-                              )
-                            }
-                          />
-                          <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="font-medium text-brand-900">{label}</p>
-                            {uid ? (
-                              <MemberTrustBadge
-                                signals={trustByUser[uid]}
-                                size="xs"
-                              />
-                            ) : null}
-                          </div>
-                          <p className="text-xs text-ink-mute">
-                            {m.role === "admin" ? "Admin · " : ""}
-                            <TontineBadge kind="member" value={m.status} />
-                          </p>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </Panel>
-            </div>
-          )}
-
-          {tab === "setup" && (
-            <div className="space-y-4">
-            <Panel title={t("tontines.rotationOrder")}>
-              <p className="mb-3 text-xs text-ink-mute">
-                {t("tontines.rotationHint")} ({ton.orderStrategy ?? "fixed"})
+          {pending.length > 0 ? (
+            <div className="rounded-2xl bg-[#d4a017]/15 p-3.5 text-[#8a6910] dark:text-[#f0c040]">
+              <p className="text-sm font-semibold">
+                {t("m.tontine_pending_payers_title", { a: pending.length })}
               </p>
-              <div className="flex flex-wrap gap-2">
-                <Btn
-                  variant="secondary"
-                  onClick={() => {
-                    ensureOrderSeed();
-                  }}
-                >
-                  {t("tontines.loadMembers")}
-                </Btn>
-                <Btn
-                  disabled={!orderIds.length || action.busy}
-                  onClick={saveOrder}
-                >
-                  {t("tontines.saveOrder")}
-                </Btn>
-                {(ton.orderStrategy === "vote" || !ton.orderStrategy) && (
-                  <>
-                    <Btn variant="secondary" onClick={loadVotes}>
-                      {t("tontines.seeVotes")}
-                    </Btn>
-                    <Btn
-                      variant="mint"
-                      disabled={!voteOrder.length || action.busy}
-                      onClick={submitVote}
-                    >
-                      {t("tontines.voteOrder")}
-                    </Btn>
-                  </>
-                )}
-              </div>
-              {orderIds.length > 0 && (
-                <ul className="mt-3 space-y-1">
-                  {orderIds.map((uid, i) => {
-                    const m = members.find(
-                      (x) => (x.userId ?? x.user?.id) === uid,
-                    );
-                    const label =
-                      `${m?.user?.firstName ?? ""} ${m?.user?.lastName ?? ""}`.trim() ||
-                      uid.slice(0, 8);
-                    return (
-                      <li
-                        key={uid}
-                        className="flex items-center justify-between gap-2 rounded-lg bg-surface-sunken/50 px-2 py-1.5 text-sm"
-                      >
-                        <span>
-                          {i + 1}. {label}
-                        </span>
-                        <span className="flex gap-1">
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() =>
-                              moveInList(orderIds, i, -1, setOrderIds)
-                            }
-                          >
-                            ↑
-                          </Btn>
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() =>
-                              moveInList(orderIds, i, 1, setOrderIds)
-                            }
-                          >
-                            ↓
-                          </Btn>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              {ton.orderStrategy === "vote" && voteOrder.length > 0 && (
-                <div className="mt-4 border-t border-ink/[0.06] pt-3">
-                  <p className="mb-2 text-xs font-semibold text-ink-mute">
-                    {t("tontines.myVote")}
-                  </p>
-                  <ul className="space-y-1">
-                    {voteOrder.map((uid, i) => (
-                      <li
-                        key={`v-${uid}`}
-                        className="flex items-center justify-between rounded-lg px-2 py-1 text-sm"
-                      >
-                        <span>
-                          {i + 1}. {uid.slice(0, 8)}…
-                        </span>
-                        <span className="flex gap-1">
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() =>
-                              moveInList(voteOrder, i, -1, setVoteOrder)
-                            }
-                          >
-                            ↑
-                          </Btn>
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() =>
-                              moveInList(voteOrder, i, 1, setVoteOrder)
-                            }
-                          >
-                            ↓
-                          </Btn>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {votesData != null && (
-                <pre className="mt-3 max-h-40 overflow-auto rounded-xl bg-mint-50 p-3 text-xs">
-                  {JSON.stringify(votesData, null, 2)}
-                </pre>
-              )}
-            </Panel>
+              <p className="text-sm">{pending.map(labelForUserId).join(", ")}</p>
+              <p className="text-xs">
+                {t("m.tontine_pending_payers_subtitle", { a: money(ton.contributionAmount, currency), b: "" }).trim()}
+              </p>
             </div>
-          )}
+          ) : null}
 
-          {tab === "rounds" && (
-            <div className="space-y-4">
-            <Panel title={t("tontines.rounds", { n: roundList.length })}>
-              {rounds.loading && !roundList.length ? (
-                <p className="text-sm text-brand-600">{t("common.loading")}</p>
-              ) : roundList.length === 0 ? (
-                <EmptyState>
-                  {t("tontines.noRounds")}
-                </EmptyState>
+          <section>
+            <Accordion
+              title={t("m.tontine_detail_members_header", { a: members.length, b: seats })}
+              action={t(showMembers ? "m.tontine_members_hide" : "m.tontine_members_show")}
+              open={showMembers}
+              onToggle={() => setShowMembers((v) => !v)}
+            />
+            {showMembers ? (
+              <ul className="space-y-2">
+                {members.map((m, i) => {
+                  const uid = memberUserId(m);
+                  const name = memberDisplayName(m, t("tontines.memberN", { n: i + 1 }));
+                  return (
+                    <li key={uid || i} className="m-card flex items-center gap-3 p-3">
+                      <MemberAvatar name={name} avatarUrl={m.user?.avatar} size="md" />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-ink">
+                          {name}
+                          {uid ? <MemberTrustBadge signals={trustByUser[uid]} size="xs" /> : null}
+                        </p>
+                        <p className="text-xs text-ink-mute">
+                          {[
+                            m.role === "admin" ? "Admin" : null,
+                            m.seatNumber ? t("m.tontine_detail_member_seat", { a: m.seatNumber }) : null,
+                            m.paidOnTime != null ? t("m.tontine_detail_member_on_time", { a: m.paidOnTime }) : null,
+                            m.missed != null ? t("m.tontine_detail_member_missed", { a: m.missed }) : null,
+                          ].filter(Boolean).join(" · ")}
+                        </p>
+                      </div>
+                      <TontineBadge kind="member" value={m.status} />
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </section>
+
+          <section>
+            <Accordion
+              title={t("m.tontine_rounds_section", { a: roundList.length })}
+              action={t(showRounds ? "m.tontine_rounds_hide" : "m.tontine_rounds_show")}
+              open={showRounds}
+              onToggle={() => setShowRounds((v) => !v)}
+            />
+            {!showRounds && openRound ? (
+              <p className="px-1 text-xs text-ink-mute">
+                {t("m.tontine_rounds_summary_open", {
+                  a: openRound.index,
+                  b: money(openRound.collectedAmount, currency),
+                  c: money(openRound.expectedAmount, currency),
+                  d: "",
+                }).trim()}
+              </p>
+            ) : null}
+            {showRounds ? (
+              roundList.length === 0 ? (
+                <p className="px-1 text-sm text-ink-mute">{t("tontines.noRounds")}</p>
               ) : (
-                <ul className="space-y-3">
-                  {roundList.map((r, i) => {
-                    const index = r.index ?? i;
-                    return (
-                      <li
-                        key={r.id ?? index}
-                        className="rounded-xl border border-brand-100 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-medium text-brand-900">
-                              {t("tontines.roundN", { n: index })}
-                            </p>
-                            <p className="text-xs text-brand-600">
-                              {r.beneficiaryUserId
-                                ? `${t("tontines.beneficiary")} ${labelForUserId(r.beneficiaryUserId)}`
-                                : "—"}
-                            </p>
-                          </div>
-                          <TontineBadge kind="round" value={r.status} />
-                        </div>
-                        {perms.canManageRound && String(r.status).toLowerCase() === "open" ? (
-                          <div className="mt-2">
-                            <p className="text-xs text-ink-mute">{t("m.tontine_cash_attest_hint")}</p>
-                            <div className="mt-1.5 flex flex-wrap gap-1.5">
-                              {members
-                                .filter((m) => memberUserId(m) && ["accepted", "active"].includes((m.status ?? "").toLowerCase()))
-                                .map((m) => {
-                                  const uid = memberUserId(m);
-                                  const name = labelForUserId(uid);
-                                  return (
-                                    <Btn key={uid} variant="secondary" className="text-xs" disabled={action.busy} onClick={() => { if (confirm(t("m.tontine_attest_cash_dialog_message_named", { a: name }))) attest(index, uid); }}>
-                                      {t("m.tontine_attest_cash_chip_named", { a: name })}
-                                    </Btn>
-                                  );
-                                })}
-                            </div>
-                          </div>
-                        ) : null}
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {perms.canPay && String(r.status).toLowerCase() === "open" ? (
-                            <Btn className="text-xs" onClick={() => setPaying(true)}>
-                              {t("m.tontine_action_pay_short")}
-                            </Btn>
-                          ) : null}
-                          <Btn variant="ghost" className="text-xs" onClick={() => loadRoundPayments(index)}>
-                            {t("tontines.payouts")}
-                          </Btn>
-                          {perms.canManageRound && String(r.status).toLowerCase() === "open" ? (
-                            <Btn variant="ghost" className="text-xs" onClick={() => { if (confirm(`${t("m.tontine_more_complete_round")} ?`)) completeRound(index); }}>
-                              {t("m.tontine_more_complete_round")}
-                            </Btn>
-                          ) : null}
-                          {perms.isAdmin && Number(r.collectedAmount ?? 0) > 0 ? (
-                            <Btn variant="secondary" className="text-xs" onClick={() => setDisburseRound(index)}>
-                              {t("tontines.disburse")}
-                            </Btn>
-                          ) : null}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </Panel>
-
-          {roundIndexView != null && (
-            <Panel title={`${t("tontines.payouts")} — ${t("m.tontine_detail_round_index", { a: roundIndexView })}`}>
-              {roundPayments.length === 0 ? (
-                <EmptyState>{t("tontines.noPayouts")}</EmptyState>
-              ) : (
-                <ul className="divide-y divide-ink/[0.06]">
-                  {roundPayments.map((p, i) => {
-                    const row = p as Record<string, unknown>;
-                    return (
-                      <li key={String(row.id ?? i)} className="py-2 text-sm">
-                        <span className="font-medium text-ink">
-                          {labelForUserId(String(row.payerUserId ?? row.userId ?? ""))}
+                <ul className="space-y-2">
+                  {roundList.map((r) => (
+                    <li key={r.id ?? r.index} className={cx("m-card p-3", r === openRound && "bg-brand-50")}>
+                      <button type="button" onClick={() => open({ round: r.index })} className="flex w-full items-center gap-3 text-left">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-semibold text-ink">{t("m.tontine_detail_round_index", { a: r.index })}</span>
+                          <span className="block truncate text-xs text-ink-mute">
+                            {r.beneficiaryUserId ? labelForUserId(r.beneficiaryUserId) : "—"}
+                          </span>
+                          <span className="block text-xs text-ink-mute">
+                            {`${money(r.collectedAmount, currency)} / ${money(r.expectedAmount, currency)}`}
+                          </span>
                         </span>
-                        <span className="text-ink-mute">
-                          {" "}
-                          · {String(row.status ?? "—")} ·{" "}
-                          {String(row.method ?? row.paymentMethod ?? "")}
-                        </span>
-                      </li>
-                    );
-                  })}
+                        <TontineBadge kind="round" value={r.status} />
+                      </button>
+                      {perms.isAdmin && r !== openRound && Number(r.collectedAmount ?? 0) > 0 ? (
+                        <MButton variant="text" onClick={() => open({ disburse: r.index })}>
+                          {t("m.tontine_more_disburse")}
+                        </MButton>
+                      ) : null}
+                    </li>
+                  ))}
                 </ul>
-              )}
-              {roundPayouts.length > 0 && (
-                <ul className="mt-4 space-y-1 border-t border-ink/[0.06] pt-3 text-sm">
-                  {roundPayouts.map((p, i) => {
-                    const row = p as { id?: string; status?: string; grossAmount?: number; netAmount?: number };
-                    return (
-                      <li key={row.id ?? i} className="flex justify-between gap-3">
-                        <span className="text-ink">{money(row.netAmount ?? row.grossAmount, displayCurrency(ton.currency, ton.country))}</span>
-                        <span className="text-ink-mute">{row.status ? t("m.tontine_payout_status", { a: t(`m.tontine_payout_status_${row.status.toLowerCase()}`) }) : ""}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-              <Btn
-                variant="ghost"
-                className="mt-2"
-                onClick={() => setRoundIndexView(null)}
-              >
-                {t("common.close")}
-              </Btn>
-            </Panel>
-          )}
+              )
+            ) : null}
+          </section>
 
-          {disburseRound != null && (
-            <Panel title={t("tontines.disburseTitle", { n: disburseRound })}>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t("common.method")}>
-                  <select
-                    className={inputClass}
-                    value={disburseMethod}
-                    onChange={(e) => setDisburseMethod(e.target.value)}
-                  >
-                    <option value="mobile_money">{t("tontines.mm")}</option>
-                    <option value="cash">{t("tontines.cash")}</option>
-                    <option value="bank_transfer">{t("tontines.transfer")}</option>
-                  </select>
-                </Field>
-                {disburseMethod === "mobile_money" && (
-                  <>
-                    <MmPayFields
-                      country={payMarket.country}
-                      capability="disbursement"
-                      provider={disburseProvider}
-                      onProvider={setDisburseProvider}
-                      phone={disbursePhone}
-                      onPhone={setDisbursePhone}
-                    />
-                  </>
-                )}
-              </div>
-              <div className="mt-4 flex gap-2">
-                <Btn disabled={action.busy} onClick={disburse}>
-                  {t("tontines.requestDisburse")}
-                </Btn>
-                <Btn variant="ghost" onClick={() => setDisburseRound(null)}>
-                  {t("common.close")}
-                </Btn>
-              </div>
-            </Panel>
-          )}
+          <Sheet open={dialog === "menu"} onClose={close} title={ton.title ?? ton.name ?? ""}>
+            <ul>
+              {menu.filter(([show]) => show).map(([, label, run, disabled]) => (
+                <li key={label}>
+                  <button type="button" disabled={disabled || action.busy} onClick={run} className="min-h-12 w-full rounded-lg px-2 text-left text-sm text-ink disabled:opacity-40">
+                    {label}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Sheet>
 
+          <Sheet open={dialog === "manage" && !!openRound} onClose={close} title={t("m.tontine_manage_round_title")}>
+            {sheetError ? <Notice tone="error">{sheetError}</Notice> : null}
+            {action.message?.tone === "ok" ? <Notice tone="ok">{action.message.text}</Notice> : null}
+            {openRound ? (
+              <ManageRound
+                collected={Number(openRound.collectedAmount ?? 0)}
+                expected={Number(openRound.expectedAmount ?? 0)}
+                currency={currency}
+                pending={pending}
+                payout={latestPayout}
+                userId={userId}
+                busy={action.busy}
+                canDisburse={perms.canDisburse}
+                canComplete={perms.canManageRound}
+                labelFor={labelForUserId}
+                onAttest={attest}
+                onApprove={approve}
+                onDisburse={() => open({ disburse: openRound.index })}
+                onComplete={complete}
+              />
+            ) : null}
+          </Sheet>
 
-            </div>
-          )}
+          <OrderSheet
+            open={dialog === "vote"}
+            title={t("m.tontine_detail_vote_rotation")}
+            help={t("m.tontine_detail_vote_dialog_help")}
+            confirm={t("m.tontine_detail_vote_confirm")}
+            initial={seatedIds}
+            busy={action.busy}
+            error={sheetError}
+            labelFor={labelForUserId}
+            onClose={close}
+            onSubmit={(order) => void fromSheet(post("/votes", t("tontines.okVote"), { order }))}
+          />
+          <OrderSheet
+            open={dialog === "order"}
+            title={t("m.parity_c_order_title")}
+            help={t("m.parity_c_order_help")}
+            confirm={t("m.parity_c_order_save")}
+            initial={seatedIds}
+            busy={action.busy}
+            error={sheetError}
+            labelFor={labelForUserId}
+            onClose={close}
+            onSubmit={(order) => void fromSheet(post("/order", t("tontines.okOrder"), { order }))}
+          />
+          <VotesSheet tontineId={id} open={dialog === "votes"} labelFor={labelForUserId} onClose={close} />
+          <DisburseSheet
+            open={!!disbursing}
+            amount={Number(disbursing?.collectedAmount ?? 0)}
+            currency={currency}
+            country={country}
+            busy={action.busy}
+            error={sheetError}
+            onClose={close}
+            onSubmit={(body) =>
+              disbursing &&
+              void fromSheet(post(`/rounds/${disbursing.index}/disburse`, t("tontines.okDisburse"), body))
+            }
+          />
+          <Sheet open={!!history} onClose={close} title={history ? t("m.tontine_detail_round_index", { a: history.index }) : ""}>
+            {history ? (
+              <RoundHistory tontineId={id} round={history} currency={currency} labelFor={labelForUserId} />
+            ) : null}
+          </Sheet>
         </>
-      )}
+      ) : null}
     </div>
   );
 }
