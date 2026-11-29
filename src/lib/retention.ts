@@ -96,10 +96,14 @@ export const ONBOARDING_STEPS: Array<{
 
 const FULLSCREEN_SEEN = "community-portal:onboarding-fullscreen-v1";
 
-export function shouldShowFullscreenOnboarding(): boolean {
-  if (typeof window === "undefined") return false;
-  if (localStorage.getItem(FULLSCREEN_SEEN)) return false;
-  return checklistProgress(loadChecklist()).pct < 100;
+/** La présentation du premier lancement a-t-elle déjà été vue ? */
+export function hasSeenOnboarding(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return localStorage.getItem(FULLSCREEN_SEEN) !== null;
+  } catch {
+    return true;
+  }
 }
 
 export function markFullscreenOnboardingSeen() {

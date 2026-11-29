@@ -29,7 +29,7 @@ export default auth((req) => {
     return NextResponse.next();
   }
 
-  if (pathname.startsWith("/app") || pathname.startsWith("/onboarding")) {
+  if (pathname.startsWith("/app")) {
     if (!req.auth) {
       const url = new URL("/login", req.nextUrl.origin);
       url.searchParams.set(
@@ -46,7 +46,6 @@ export default auth((req) => {
 export const config = {
   matcher: [
     "/app/:path*",
-    "/onboarding",
     "/login",
     "/register",
     "/forgot-password",

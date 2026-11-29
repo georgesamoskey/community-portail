@@ -1,342 +1,394 @@
 "use client";
 
+/** `LoginScreen` et `SessionExpiredScreen` (app Android). */
+
 import { signIn } from "next-auth/react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import {
-  AuthField,
-  AuthModeChips,
-  AuthShell,
-  authBtnClass,
-  authBtnSecondaryClass,
-  authInputClass,
-} from "@/components/auth-shell";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { COUNTRY_META, type CountryCode } from "@/lib/i18n/config";
-import { CountrySelect } from "@/components/country-select";
 import { countryFromPhoneInput } from "@/lib/phone-country";
 import { PublicAuthError, requestOtp, resendOtp } from "@/lib/public-auth";
 import { useOtpResendCooldown } from "@/lib/use-otp-resend-cooldown";
+import {
+  MIN_PASSWORD,
+  cleanOtp,
+  cleanPhone,
+  countdown,
+  maskPhone,
+  otpFromText,
+  safeCallback,
+} from "@/lib/auth-form";
+import {
+  readSessionHint,
+  saveSessionHint,
+  type SessionHint,
+} from "@/lib/session-hint";
+import { hasSeenOnboarding } from "@/lib/retention";
+import {
+  AuthButton,
+  AuthField,
+  AuthScaffold,
+  CountryField,
+  PasswordField,
+} from "@/components/mobile/auth";
+import { MButton, buttonClass } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
 
-function mapSignInError(
-  code: string | undefined,
-  t: (key: string, vars?: Record<string, string | number>) => string,
-  detail?: string | null,
-): string {
-  if (detail === "phone_country" || code === "phone_country") {
-    return t("auth.phoneCountry");
-  }
-  if (!code) return t("auth.invalidCredentials");
-  const c = code.toLowerCase();
-  if (c.includes("credentialssignin") || c === "credentials") {
-    return t("auth.invalidCredentials");
-  }
-  if (c.includes("session") || c.includes("expired")) {
-    return t("auth.sessionExpired");
-  }
-  return t("auth.invalidCredentials");
-}
+type Otp = { requestId: string; expiresIn: number; devCode?: string };
 
 export function LoginForm() {
   const params = useSearchParams();
-  const callbackUrl = params.get("callbackUrl") || "/app";
+  const router = useRouter();
+  const callbackUrl = safeCallback(params.get("callbackUrl"));
   const { t, country, setCountry } = useI18n();
-  const [mode, setMode] = useState<"password" | "otp">("password");
+  const registered = params.get("registered") === "1";
+  const [useOtp, setUseOtp] = useState(
+    !registered && params.get("mode") !== "password",
+  );
   const [phone, setPhone] = useState(params.get("phone") ?? "");
   const [password, setPassword] = useState("");
-  const [otpCode, setOtpCode] = useState("");
-  const [otpRequestId, setOtpRequestId] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
-  const [devHint, setDevHint] = useState<string | null>(null);
-  const [showPwd, setShowPwd] = useState(false);
-  const [busySend, setBusySend] = useState(false);
-  const [busySignIn, setBusySignIn] = useState(false);
+  const [code, setCode] = useState("");
+  const [otp, setOtp] = useState<Otp | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [canPaste, setCanPaste] = useState(false);
+  /** Compte à reconnecter après une session expirée. */
+  const [hint, setHint] = useState<SessionHint | null>(null);
+  const lock = useRef(false);
+  const phoneRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
   const { secondsLeft, canResend, arm } = useOtpResendCooldown();
 
+  const queryCountry = params.get("country");
   useEffect(() => {
-    const fromQuery = params.get("country");
-    if (fromQuery) setCountry(fromQuery as CountryCode);
-  }, [params, setCountry]);
+    if (queryCountry) setCountry(queryCountry as CountryCode);
+  }, [queryCountry, setCountry]);
 
-  const switchMode = (next: "password" | "otp") => {
-    if (next === mode) return;
-    setMode(next);
-    setError(null);
-    setDevHint(null);
-    setOtpCode("");
-    setOtpRequestId("");
-    setOtpSent(false);
-    setPassword("");
-  };
-
-  const accountCountry = countryFromPhoneInput(phone) ?? country;
-
-  const onPhoneChange = (value: string) => {
-    setPhone(value);
-    const inferred = countryFromPhoneInput(value);
-    if (inferred && inferred !== country) setCountry(inferred);
-    if (mode === "otp" && otpSent) {
-      setOtpSent(false);
-      setOtpRequestId("");
-      setOtpCode("");
-      setDevHint(null);
-    }
-  };
-
-  const sendOtp = async () => {
-    if (!phone.trim()) {
-      setError(t("auth.phoneRequired"));
+  useEffect(() => {
+    setCanPaste(Boolean(navigator.clipboard?.readText));
+    if (params.get("expired") === "1") {
+      setHint(readSessionHint());
       return;
     }
-    if (!canResend && otpRequestId) return;
-    setBusySend(true);
+    // Premier lancement : présentation avant la connexion, sauf lien précis.
+    const plain =
+      /^\/app\/?(\?|$)/.test(callbackUrl) &&
+      !["phone", "error", "registered"].some((key) => params.has(key));
+    if (plain && !hasSeenOnboarding()) router.replace("/onboarding");
+  }, [params, callbackUrl, router]);
+
+  const accountCountry = countryFromPhoneInput(phone) ?? country;
+  const verifying = useOtp && otp !== null;
+
+  const resetOtp = () => {
+    setOtp(null);
+    setCode("");
     setError(null);
-    setDevHint(null);
+    setShowErrors(false);
+  };
+
+  const changePhone = (raw: string) => {
+    const next = cleanPhone(raw);
+    setPhone(next);
+    const inferred = countryFromPhoneInput(next);
+    if (inferred && inferred !== country) setCountry(inferred);
+    if (otp) resetOtp();
+    setError(null);
+  };
+
+  const run = async (task: () => Promise<void>) => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
     try {
-      const res = otpRequestId
-        ? await resendOtp(phone.trim(), otpRequestId, accountCountry)
-        : await requestOtp(phone.trim(), accountCountry);
-      setOtpRequestId(res.requestId);
-      setOtpSent(true);
-      arm(res.resendAfter);
-      if (res.devCode) setDevHint(`${t("register.devCode")}: ${res.devCode}`);
+      await task();
     } catch (e) {
       setError(e instanceof PublicAuthError ? e.message : t("common.error"));
     } finally {
-      setBusySend(false);
+      lock.current = false;
+      setBusy(false);
     }
   };
 
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (mode === "otp") {
-      if (!otpRequestId || otpCode.length < 6) {
-        setError(t("auth.needCode"));
-        return;
-      }
-    } else if (password.length < 6) {
-      setError(t("auth.passwordTooShort"));
-      return;
-    }
+  const sendCode = (previous?: string) =>
+    run(async () => {
+      const res = previous
+        ? await resendOtp(phone.trim(), previous, accountCountry)
+        : await requestOtp(phone.trim(), accountCountry);
+      setOtp({
+        requestId: res.requestId,
+        expiresIn: res.expiresIn ?? 0,
+        devCode: res.devCode,
+      });
+      // Sans SMS (mode test), le serveur renvoie le code.
+      setCode(res.devCode?.length === 6 ? res.devCode : "");
+      arm(res.resendAfter);
+      setShowErrors(false);
+      setTimeout(() => codeRef.current?.focus(), 0);
+    });
 
-    setBusySignIn(true);
-    setError(null);
-    try {
-      const res =
-        mode === "otp"
-          ? await signIn("otp", {
-              phone: phone.trim(),
-              code: otpCode,
-              requestId: otpRequestId,
-              country: accountCountry,
-              redirect: false,
-              callbackUrl,
-            })
-          : await signIn("password", {
-              phone: phone.trim(),
-              password,
-              country: accountCountry,
-              redirect: false,
-              callbackUrl,
-            });
+  const connect = (
+    provider: "otp" | "password",
+    values: Record<string, string>,
+    account: SessionHint,
+  ) =>
+    run(async () => {
+      const res = await signIn(provider, {
+        ...values,
+        phone: account.phone,
+        country: account.country,
+        redirect: false,
+        callbackUrl,
+      });
       if (res?.error) {
-        setError(mapSignInError(res.error, t, res.code));
+        setError(
+          t(res.code === "phone_country" ? "auth.phoneCountry" : "auth.invalidCredentials"),
+        );
         return;
       }
-      await fetch("/api/eagaseke/users/profile", {
+      saveSessionHint(account);
+      const saved = await fetch("/api/eagaseke/users/profile", {
         method: "PUT",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ profile: { country: accountCountry } }),
-      }).catch(() => undefined);
+        body: JSON.stringify({ profile: { country: account.country } }),
+      })
+        .then((r) => r.json() as Promise<{ firstName?: string }>)
+        .catch(() => null);
+      // Pour saluer par le prénom si la session expire.
+      const first = saved?.firstName ?? (account.phone === hint?.phone ? hint.name : undefined);
+      if (first) saveSessionHint({ ...account, name: first });
       window.location.href = callbackUrl;
-    } catch {
-      setError(t("common.error"));
-    } finally {
-      setBusySignIn(false);
+      // Le bouton reste occupé pendant le changement de page.
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+    });
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const invalid = !phone.trim()
+      ? phoneRef
+      : !useOtp && password.length < MIN_PASSWORD
+        ? passwordRef
+        : verifying && code.length !== 6
+          ? codeRef
+          : null;
+    if (invalid) {
+      setShowErrors(true);
+      invalid.current?.focus();
+      return;
     }
+    const account = { phone: phone.trim(), country: accountCountry };
+    if (!useOtp) void connect("password", { password }, account);
+    else if (otp) void connect("otp", { code, requestId: otp.requestId }, account);
+    else void sendCode();
   };
 
-  const busy = busySend || busySignIn;
-  const otpSendLabel = !canResend && otpRequestId
-    ? t("auth.resendWait", { seconds: secondsLeft })
-    : otpRequestId
-      ? t("auth.resendOtp")
-      : t("auth.sendOtp");
+  const paste = async () => {
+    const text = await navigator.clipboard.readText().catch(() => "");
+    const found = otpFromText(text);
+    if (found) setCode(found);
+  };
 
-  const canSubmitPassword =
-    phone.trim().length > 0 && password.length >= 6 && !busy;
-  const canSubmitOtp =
-    phone.trim().length > 0 &&
-    !!otpRequestId &&
-    otpCode.length === 6 &&
-    !busy;
+  if (hint) {
+    const known = hint.country as CountryCode;
+    return (
+      <AuthScaffold
+        title={t("m.reauth_greeting", { a: hint.name?.split(" ")[0] || maskPhone(hint.phone, known) })}
+        subtitle={t("m.reauth_subtitle")}
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (password.length >= MIN_PASSWORD) void connect("password", { password }, hint);
+          }}
+        >
+          <p className="flex flex-wrap gap-2">
+            <span className="rounded-full bg-[#d4a017]/15 px-3 py-1 text-xs font-semibold text-[#8a6910] dark:text-[#f0c040]">
+              {t("m.reauth_eyebrow")}
+            </span>
+            <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
+              {maskPhone(hint.phone, known)}
+            </span>
+          </p>
+          <PasswordField
+            label={t("m.login_password")}
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setError(null);
+            }}
+          />
+          {error ? <Notice tone="error">{error}</Notice> : null}
+          <AuthButton busy={busy} disabled={busy || password.length < MIN_PASSWORD}>
+            {t("m.reauth_unlock")}
+          </AuthButton>
+          <MButton
+            variant="text"
+            className="w-full"
+            disabled={busy}
+            onClick={() => {
+              saveSessionHint(null);
+              setHint(null);
+              setPassword("");
+              setError(null);
+            }}
+          >
+            {t("m.reauth_not_you")}
+          </MButton>
+        </form>
+      </AuthScaffold>
+    );
+  }
+
+  const urlError = params.get("error")
+    ? t(params.get("code") === "phone_country" ? "auth.phoneCountry" : "auth.invalidCredentials")
+    : null;
+  const label = !useOtp
+    ? "m.login_button_login"
+    : otp
+      ? "m.login_button_verify_otp"
+      : "m.login_button_request_otp";
 
   return (
-    <AuthShell>
-      <div className="mb-5 text-center">
-        <h1 className="font-display text-2xl font-bold tracking-tight text-ink">
-          {t("auth.loginTitle")}
-        </h1>
-        <p className="mt-1.5 text-sm text-ink-mute">{t("auth.loginSubtitle")}</p>
-        <p className="mt-1 text-xs font-medium text-mint-700">
-          {t("auth.sameAccount")}
-        </p>
+    <AuthScaffold title={t("m.login_title_login")} subtitle={t("m.login_subtitle_login")}>
+      <div role="tablist" className="mb-4 flex gap-1 rounded-2xl bg-[var(--surface-variant)] p-1">
+        {([true, false] as const).map((value) => (
+          <button
+            key={String(value)}
+            type="button"
+            role="tab"
+            aria-selected={useOtp === value}
+            disabled={busy}
+            onClick={() => {
+              if (useOtp === value) return;
+              setUseOtp(value);
+              setPassword("");
+              resetOtp();
+            }}
+            className={`min-h-11 flex-1 rounded-xl px-2 text-sm font-semibold ${
+              useOtp === value ? "bg-surface text-brand-700 shadow-soft" : "text-ink-mute"
+            }`}
+          >
+            {t(value ? "m.login_switch_to_otp" : "m.login_switch_to_password")}
+          </button>
+        ))}
       </div>
 
-      <AuthModeChips
-        mode={mode}
-        onChange={switchMode}
-        passwordLabel={t("auth.modePassword")}
-        otpLabel={t("auth.modeOtp")}
-      />
+      <form className="space-y-3" onSubmit={submit} noValidate>
+        {registered ? <Notice tone="ok">{t("auth.registeredOk")}</Notice> : null}
+        {params.get("expired") === "1" ? <Notice tone="warn">{t("auth.sessionExpired")}</Notice> : null}
 
-      {params.get("registered") === "1" ? (
-        <p
-          role="status"
-          className="mb-4 rounded-xl bg-mint-50 px-3 py-2.5 text-sm text-mint-900"
-        >
-          {t("auth.registeredOk")}
-        </p>
-      ) : null}
+        <CountryField value={country} onChange={(next) => { setCountry(next); resetOtp(); }} disabled={busy} />
+        <AuthField
+          ref={phoneRef}
+          label={t("m.login_phone")}
+          placeholder={`${COUNTRY_META[country].dial} ${t("m.login_phone_placeholder")}`}
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel"
+          value={phone}
+          onChange={(e) => changePhone(e.target.value)}
+          error={phone.trim() ? null : t("m.parity_g_err_phone_required")}
+          showError={showErrors}
+        />
 
-      {(params.get("error") || error) && (
-        <p
-          role="alert"
-          className="mb-4 rounded-xl bg-brand-50 px-3 py-2.5 text-sm text-brand-900"
-        >
-          {error ??
-            mapSignInError(
-              params.get("error") ?? undefined,
-              t,
-              params.get("code"),
-            )}
-        </p>
-      )}
-
-      <form onSubmit={(e) => void onSubmit(e)} className="space-y-4">
-        <AuthField label={t("common.country")}>
-          <CountrySelect
-            value={country}
-            onChange={setCountry}
-            disabled={busy}
-            className={`${authInputClass} !pl-10`}
-          />
-        </AuthField>
-
-        <AuthField label={t("auth.phone")}>
-          <input
-            className={authInputClass}
-            value={phone}
-            onChange={(e) => onPhoneChange(e.target.value)}
-            placeholder={`${COUNTRY_META[country].dial}…`}
-            inputMode="tel"
-            autoComplete="tel"
-            required
-            disabled={busy}
-          />
-        </AuthField>
-
-        {mode === "password" ? (
-          <AuthField label={t("auth.password")}>
-            <div className="relative">
-              <input
-                className={`${authInputClass} pr-14`}
-                type={showPwd ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                minLength={6}
-                required
-                disabled={busy}
-              />
-              <button
-                type="button"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-ink-mute"
-                onClick={() => setShowPwd((v) => !v)}
-                tabIndex={-1}
-              >
-                {showPwd ? t("auth.hidePwd") : t("auth.showPwd")}
-              </button>
+        {!useOtp ? (
+          <>
+            <PasswordField
+              ref={passwordRef}
+              label={t("m.login_password")}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setError(null);
+              }}
+              error={password.length < MIN_PASSWORD ? t("m.parity_g_err_password_short") : null}
+              showError={showErrors}
+            />
+            <p className="text-right">
+              <Link href="/forgot-password" className={buttonClass("text")}>
+                {t("m.forgot_password_link")}
+              </Link>
+            </p>
+          </>
+        ) : otp ? (
+          <div className="space-y-2">
+            <p role="status" className="text-xs text-ink-mute">{t("m.login_otp_sent_hint")}</p>
+            {otp.devCode ? (
+              <p role="status" className="text-xs text-brand-600">
+                {t("m.login_otp_dev_code_hint", { a: otp.devCode })}
+              </p>
+            ) : null}
+            <AuthField
+              ref={codeRef}
+              label={t("m.login_otp_code")}
+              placeholder="••••••"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              className="tracking-[0.35em]"
+              value={code}
+              onChange={(e) => {
+                setCode(cleanOtp(e.target.value));
+                setError(null);
+              }}
+              error={code.length === 6 ? null : t("m.parity_g_err_otp_incomplete")}
+              showError={showErrors}
+            />
+            <div className="flex flex-wrap gap-1">
+              {canPaste ? (
+                <MButton variant="text" onClick={() => void paste()}>{t("m.login_otp_paste")}</MButton>
+              ) : null}
+              <MButton variant="text" onClick={() => { resetOtp(); phoneRef.current?.focus(); }}>
+                {t("m.login_otp_change_phone")}
+              </MButton>
             </div>
-          </AuthField>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-xs leading-relaxed text-ink-mute">
-              {t("auth.otpHint")}
-            </p>
-            <button
-              type="button"
-              disabled={
-                busy || !phone.trim() || (!canResend && !!otpRequestId)
-              }
-              onClick={() => void sendOtp()}
-              className={authBtnSecondaryClass}
-            >
-              {busySend ? t("common.loading") : otpSendLabel}
-            </button>
-            {otpSent ? (
-              <p role="status" className="text-sm text-ink-mute">
-                {t("auth.otpSentTo", { phone: phone.trim() })}
-              </p>
-            ) : null}
-            {devHint ? (
-              <p
-                role="status"
-                className="rounded-xl bg-mint-50 px-3 py-2 text-xs font-semibold text-mint-800"
-              >
-                {devHint}
-              </p>
-            ) : null}
-            <AuthField label={t("auth.otp")}>
-              <input
-                className={`${authInputClass} tracking-[0.35em]`}
-                value={otpCode}
-                onChange={(e) =>
-                  setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="••••••"
-                maxLength={6}
-                required={otpSent}
-                disabled={busy || !otpSent}
-                aria-describedby="otp-help"
-              />
-            </AuthField>
-            <p id="otp-help" className="text-[11px] text-ink-mute">
-              {t("auth.otpDigits")}
-            </p>
           </div>
+        ) : (
+          <p className="text-xs text-ink-mute">{t("m.login_otp_request_hint")}</p>
         )}
 
-        <button
-          type="submit"
-          disabled={mode === "password" ? !canSubmitPassword : !canSubmitOtp}
-          className={authBtnClass}
-        >
-          {busySignIn ? t("common.loading") : t("auth.signIn")}
-        </button>
+        {error ?? urlError ? <Notice tone="error">{error ?? urlError}</Notice> : null}
+
+        <div className="pt-2">
+          <AuthButton busy={busy} disabled={busy}>{t(label)}</AuthButton>
+        </div>
+
+        {verifying ? (
+          <>
+            {otp.expiresIn > 0 ? (
+              <p className="text-center text-xs text-ink-mute">
+                {t("m.login_otp_valid_for", { a: Math.ceil(otp.expiresIn / 60) })}
+              </p>
+            ) : null}
+            <MButton
+              variant="text"
+              className="w-full"
+              disabled={busy || !canResend}
+              onClick={() => void sendCode(otp.requestId)}
+            >
+              {canResend
+                ? t("m.login_resend_otp")
+                : t("m.login_resend_otp_in", { a: countdown(secondsLeft) })}
+            </MButton>
+          </>
+        ) : null}
       </form>
 
-      <div className="mt-5 flex flex-col gap-3">
-        <Link href="/register" className={authBtnSecondaryClass}>
-          {t("auth.createAccount")}
+      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1 text-sm text-ink-mute">
+        {t("m.login_new_here")}
+        <Link href="/register" className={`${buttonClass("text")} !font-bold`}>
+          {t("m.login_switch_to_register")}
         </Link>
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <Link
-            href="/forgot-password"
-            className="font-semibold text-brand-600"
-          >
-            {t("auth.forgotPassword")}
-          </Link>
-          <Link href="/" className="font-medium text-ink-mute">
-            {t("nav.home")}
-          </Link>
-        </div>
-      </div>
-    </AuthShell>
+      </p>
+      <p className="mt-2 text-center text-xs text-ink-mute">{t("m.login_privacy")}</p>
+    </AuthScaffold>
   );
 }

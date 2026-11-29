@@ -779,3 +779,12 @@ select.m-input {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
+
+/* Halo doux des écrans de connexion (`AuthBackground` de l'app Android). */
+.auth-halo {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(circle at 12% 4%, rgb(60 74 153 / 0.13), transparent 60%),
+    radial-gradient(circle at 98% 10%, rgb(217 174 108 / 0.07), transparent 40%);
+  background-attachment: fixed;
+}

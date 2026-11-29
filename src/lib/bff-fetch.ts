@@ -78,7 +78,11 @@ export async function bffFetch<T>(path: string, init?: RequestInit): Promise<T> 
     if (res.status === 401 && typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent(BFF_UNAUTHORIZED_EVENT, {
-          detail: { message: extractMessage(detail) ?? "Non authentifié" },
+          detail: {
+            message: extractMessage(detail) ?? "Non authentifié",
+            // La session ne peut plus être renouvelée : reconnexion nécessaire.
+            expired: detail.includes("SESSION_EXPIRED"),
+          },
         }),
       );
     }
