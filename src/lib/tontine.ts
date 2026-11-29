@@ -68,6 +68,9 @@ export function tontinePermissions(
     canManageRound: isAdmin && active && !!openRound,
     canLeave: isMember && !isCreator && recruiting,
     canCancel: isCreator && status !== "completed" && status !== "cancelled",
+    canAssignOrder: isAdmin && recruiting,
+    canSeeVotes:
+      (isMember || isAdmin) && lower(tontine.orderStrategy) === "vote",
   };
 }
 
@@ -97,4 +100,58 @@ export function createTontineError(input: {
     return "tontine_seats_invalid";
   }
   return null;
+}
+
+/** Membres qui doivent encore verser pour le tour (le bénéficiaire ne paie pas). */
+export function pendingPayers(
+  members: TontineMember[],
+  contributions: { payerUserId?: string; status?: string }[],
+  beneficiaryUserId?: string,
+): string[] {
+  const paid = new Set(
+    contributions
+      .filter((c) => lower(c.status) === "paid")
+      .map((c) => c.payerUserId),
+  );
+  return members
+    .filter((m) => ["accepted", "active"].includes(lower(m.status)))
+    .map(memberUserId)
+    .filter((id) => id && id !== beneficiaryUserId && !paid.has(id));
+}
+
+/** Échange un élément avec son voisin ; sans effet au bord de la liste. */
+export function moveItem<T>(list: T[], index: number, step: -1 | 1): T[] {
+  const other = index + step;
+  if (index < 0 || other < 0 || index >= list.length || other >= list.length) {
+    return list;
+  }
+  const next = [...list];
+  [next[index], next[other]] = [next[other]!, next[index]!];
+  return next;
+}
+
+export type DisburseInput = {
+  method: "cash" | "mobile_money";
+  handlerName: string;
+  provider: string;
+  phone: string;
+  reason: string;
+};
+
+/** Corps de la demande de décaissement, ou `null` tant qu'il manque un champ. */
+export function disburseBody(input: DisburseInput) {
+  const reason = input.reason.trim() || undefined;
+  if (input.method === "cash") {
+    const handlerName = input.handlerName.trim();
+    return handlerName
+      ? { method: input.method, destination: { handlerName }, reason }
+      : null;
+  }
+  return input.provider && /^\+\d{8,15}$/.test(input.phone)
+    ? {
+        method: input.method,
+        destination: { provider: input.provider, phone: input.phone },
+        reason,
+      }
+    : null;
 }

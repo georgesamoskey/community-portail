@@ -1,5 +1,6 @@
 "use client";
 
+import { MButton, SwitchRow } from "@/components/mobile/form";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useI18n } from "@/lib/i18n/context";
@@ -400,48 +401,55 @@ export function PinLockSettings() {
     setEnabled(localStorage.getItem(PIN_LOCK) === "1");
   }, []);
 
+  const disable = () => {
+    localStorage.removeItem(PIN_LOCK);
+    localStorage.removeItem(PIN_KEY);
+    setEnabled(false);
+    pushToast(t("security.disabled"), "ok");
+  };
+
+  if (enabled) {
+    return (
+      <SwitchRow
+        title={t("native.pinTitle")}
+        subtitle={t("native.pinSettingsHint")}
+        checked
+        onChange={disable}
+      />
+    );
+  }
+
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-ink-mute">{t("native.pinSettingsHint")}</p>
-      {enabled ? (
-        <button
-          type="button"
-          className="rounded-xl border border-ink/[0.1] px-4 py-2 text-sm font-semibold"
-          onClick={() => {
-            localStorage.removeItem(PIN_LOCK);
-            localStorage.removeItem(PIN_KEY);
-            setEnabled(false);
-            pushToast(t("security.disabled"), "ok");
-          }}
-        >
-          {t("security.disable")}
-        </button>
-      ) : (
-        <div className="flex gap-2">
-          <input
-            className="flex-1 rounded-xl border border-ink/[0.1] bg-surface px-3 py-2 text-sm"
-            placeholder="PIN 4–6"
-            inputMode="numeric"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, 6))}
-          />
-          <button
-            type="button"
-            disabled={draft.length < 4}
-            className="rounded-xl bg-brand-500 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
-            onClick={() => {
-              localStorage.setItem(PIN_KEY, draft);
-              localStorage.setItem(PIN_LOCK, "1");
-              setEnabled(true);
-              setDraft("");
-              haptic("success");
-              pushToast(t("security.enabled"), "ok");
-            }}
-          >
-            {t("security.enable")}
-          </button>
-        </div>
-      )}
-    </div>
+    <form
+      className="space-y-2 p-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (draft.length < 4) return;
+        localStorage.setItem(PIN_KEY, draft);
+        localStorage.setItem(PIN_LOCK, "1");
+        setEnabled(true);
+        setDraft("");
+        haptic("success");
+        pushToast(t("security.enabled"), "ok");
+      }}
+    >
+      <p className="text-sm font-medium text-ink">{t("native.pinTitle")}</p>
+      <p className="text-xs text-ink-mute">{t("native.pinSettingsHint")}</p>
+      <div className="flex gap-2">
+        <input
+          className="m-input"
+          aria-label={t("native.pinTitle")}
+          type="password"
+          placeholder="PIN 4–6"
+          inputMode="numeric"
+          autoComplete="off"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value.replace(/\D/g, "").slice(0, 6))}
+        />
+        <MButton type="submit" disabled={draft.length < 4}>
+          {t("security.enable")}
+        </MButton>
+      </div>
+    </form>
   );
 }
