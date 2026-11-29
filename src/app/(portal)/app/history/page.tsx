@@ -1,107 +1,64 @@
 "use client";
 
-import { Suspense, useMemo } from "react";
-import { useSession } from "next-auth/react";
+import Link from "next/link";
 import { useI18n } from "@/lib/i18n/context";
 import { useBff } from "@/lib/use-bff";
-import { normalizeList } from "@/lib/portal-api";
 import { LocalDataHint } from "@/components/offline-ui";
-import { SkeletonList } from "@/components/native-pro";
+import { ContributionsHistory } from "@/components/contributions-history";
 import {
-  ContributionCard,
-  type ContributionLike,
-  MobileEmpty,
-  MobileHero,
-  SectionLabel,
-} from "@/components/mobile-iso";
+  ModernContributionCard,
+  type ContributionSummary,
+} from "@/components/mobile/contribution-card";
+import {
+  CardSkeletons,
+  EmptyState,
+  IconInbox,
+  SectionHeader,
+} from "@/components/mobile/material";
 
-function asBuckets(data: unknown): {
-  created: ContributionLike[];
-  participated: ContributionLike[];
-} {
-  if (!data || typeof data !== "object") {
-    return { created: [], participated: [] };
-  }
-  const raw = data as Record<string, unknown>;
-  if (Array.isArray(raw.created) || Array.isArray(raw.participated)) {
-    return {
-      created: (raw.created as ContributionLike[]) ?? [],
-      participated: (raw.participated as ContributionLike[]) ?? [],
-    };
-  }
-  const flat = normalizeList<ContributionLike>(data, [
-    "items",
-    "contributions",
-    "data",
-  ]);
-  return { created: flat, participated: [] };
-}
-
-function HistoryInner() {
+/** `HistoryScreen` (app Android), suivi du détail de mes cotisations. */
+export default function HistoryPage() {
   const { t } = useI18n();
-  const mine = useBff<unknown>("/contributions/my-contributions");
-  const { created, participated } = useMemo(
-    () => asBuckets(mine.data),
-    [mine.data],
-  );
-  const all = [...created, ...participated];
+  const mine = useBff<{
+    created?: ContributionSummary[];
+    participated?: ContributionSummary[];
+  }>("/contributions/my-contributions");
+  const created = mine.data?.created ?? [];
+  const participated = mine.data?.participated ?? [];
+  const sections = [
+    [t("m.history_section_created"), created] as const,
+    [t("m.history_section_participating"), participated] as const,
+  ].filter(([, rows]) => rows.length > 0);
 
   return (
-    <div className="space-y-5 pb-8">
-      <MobileHero compact>
-        <h1 className="font-display text-xl font-bold tracking-tight">
-          {t("nav.history")}
-        </h1>
-        <p className="mt-1 text-sm text-white/75">{t("history.desc")}</p>
-      </MobileHero>
-
+    <div className="mx-auto max-w-2xl space-y-2">
       <LocalDataHint show={mine.fromCache} />
-
-      {mine.loading && all.length === 0 ? (
-        <SkeletonList />
-      ) : all.length === 0 ? (
-        <MobileEmpty
-          title={t("history.empty")}
-          hint={t("history.emptyHint")}
-          actionHref="/app/contributions"
-          actionLabel={t("nav.contributions")}
+      {mine.loading && sections.length === 0 ? (
+        <CardSkeletons n={5} />
+      ) : sections.length === 0 ? (
+        <EmptyState
+          icon={IconInbox}
+          title={t("m.history_empty_title")}
+          description={mine.error ?? t("history.emptyHint")}
+          action={
+            <Link href="/app/contributions" className="inline-flex min-h-12 items-center px-4 text-sm font-semibold text-brand-500">
+              {t("m.contributions_all_title")}
+            </Link>
+          }
         />
       ) : (
-        <div className="space-y-6">
-          {created.length > 0 ? (
-            <section className="space-y-2">
-              <SectionLabel>{t("history.sectionCreated")}</SectionLabel>
-              <ul className="space-y-2">
-                {created.map((c) => (
-                  <li key={c.id}>
-                    <ContributionCard item={c} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-          {participated.length > 0 ? (
-            <section className="space-y-2">
-              <SectionLabel>{t("history.sectionJoined")}</SectionLabel>
-              <ul className="space-y-2">
-                {participated.map((c) => (
-                  <li key={c.id}>
-                    <ContributionCard item={c} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-        </div>
+        sections.map(([label, rows]) => (
+          <section key={label} className="space-y-2">
+            <SectionHeader title={label} />
+            {rows.map((c) => (
+              <ModernContributionCard key={c.id} item={c} cta={t("m.contribution_cta_view")} />
+            ))}
+          </section>
+        ))
       )}
+      <div className="pt-4">
+        <ContributionsHistory />
+      </div>
     </div>
-  );
-}
-
-export default function HistoryPage() {
-  return (
-    <Suspense fallback={<SkeletonList />}>
-      <HistoryInner />
-    </Suspense>
   );
 }

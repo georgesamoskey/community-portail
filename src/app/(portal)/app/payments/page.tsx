@@ -1,269 +1,196 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
-import Link from "next/link";
-import { useI18n } from "@/lib/i18n/context";
-import { hasPermission, Permission } from "@/lib/portal-permissions";
-import { useBff } from "@/lib/use-bff";
-import { useAction } from "@/lib/use-action";
-import { bffFetch, BffError } from "@/lib/bff-fetch";
-import { MmPayFields } from "@/components/mm-pay-fields";
-import { railSlug } from "@/lib/mm-market";
-import { OperatorLogo } from "@/components/operator-logo";
-import { useMarketCountry } from "@/lib/use-market-country";
-import {
-  Alert,
-  Badge,
-  Btn,
-  Field,
-  inputClass,
-  PageHeader,
-  Panel,
-  statusTone,
-} from "@/lib/ui";
+/** `MobilePayScreen` (app Android) : paiement Mobile Money libre. */
 
-type Tx = {
-  id?: string;
-  status?: string;
-  amount?: number;
-  currency?: string;
-  provider?: string;
-};
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSession } from "next-auth/react";
+import { bffFetch } from "@/lib/bff-fetch";
+import { useI18n } from "@/lib/i18n/context";
+import { COUNTRY_META } from "@/lib/i18n/config";
+import { marketCurrencies, providerOptionKey, railSlug } from "@/lib/mm-market";
+import { hasPermission, Permission } from "@/lib/portal-permissions";
+import { useMarketCountry } from "@/lib/use-market-country";
+import { useMmForm } from "@/lib/use-mm-form";
+import { haptic } from "@/lib/native";
+import { money } from "@/lib/ui";
+import { CardSkeletons } from "@/components/mobile/material";
+import {
+  FeeCard,
+  isUncertain,
+  Notice,
+  PhoneField,
+  ProviderChoices,
+  type Fee,
+} from "@/components/mobile/mm-form";
+import { MmTracker, type TrackedPayment } from "@/components/mobile/mm-tracker";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 
 export default function PaymentsPage() {
   const { t } = useI18n();
-  const { data: session } = useSession();
-  const roles = session?.user?.roles;
-  const canPay = hasPermission(roles, Permission.PORTAL_PAYMENTS);
-  const action = useAction();
-
+  const { data: session, status } = useSession();
+  const canPay = hasPermission(session?.user?.roles, Permission.PORTAL_PAYMENTS);
   const market = useMarketCountry();
-  const [currency, setCurrency] = useState("");
-  const preview = useBff<Record<string, unknown> | null>(
-    canPay && currency
-      ? `/fees/preview?grossAmount=10000&currency=${currency}&source=cotisation`
-      : null,
-  );
-
-  const [amount, setAmount] = useState("10000");
-  const [phone, setPhone] = useState("");
-  const [provider, setProvider] = useState("");
+  const country = market.country;
+  const meta = country ? COUNTRY_META[country] : null;
+  const form = useMmForm(country);
+  const [picked, setCurrency] = useState("");
+  const currencies = marketCurrencies(country, form.provider);
+  const currency = currencies.includes(picked) ? picked : (currencies[0] ?? "");
+  const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
-  const [feeLive, setFeeLive] = useState<Record<string, unknown> | null>(null);
-  const [lastTx, setLastTx] = useState<Tx | null>(null);
-  const [busyFee, setBusyFee] = useState(false);
-  const [feeMsg, setFeeMsg] = useState<string | null>(null);
+  const [fee, setFee] = useState<Fee | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tracked, setTracked] = useState<TrackedPayment | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const sending = useRef(false);
+  const value = Number(amount);
 
   useEffect(() => {
-    if (phone || !market.phone) return;
-    setPhone(market.phone);
-  }, [market.phone, phone]);
-
-  if (!canPay) {
-    return (
-      <div className="space-y-6">
-        <PageHeader
-          title={t("payments.title")}
-          description={t("payments.desc")}
-        />
-        <div className="rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50 to-surface p-8 text-center shadow-soft">
-          <p className="font-display text-xl font-semibold text-brand-900">
-            {t("payments.premium")}
-          </p>
-          <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-brand-700/80">
-            {t("payments.premiumHint")}
-          </p>
-          <Link
-            href="/app"
-            className="mt-6 inline-flex rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700"
-          >
-            {t("payments.backHome")}
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  const refreshFee = async () => {
-    setBusyFee(true);
-    setFeeMsg(null);
-    try {
+    setFee(null);
+    if (!(value > 0) || !currency) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
       const q = new URLSearchParams({
-        amount: amount || "0",
+        grossAmount: String(value),
         currency,
         source: "cotisation",
       });
-      if (phone.trim()) q.set("payerPhone", phone.trim());
-      const data = await bffFetch<Record<string, unknown>>(
-        `/mobile-money/fee-preview?${q.toString()}`,
+      if (country) q.set("countryCode", country);
+      bffFetch<Fee>(`/fees/preview?${q}`)
+        .then((r) => {
+          if (!cancelled && typeof r.netAmount === "number") setFee(r);
+        })
+        .catch(() => undefined);
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [value, currency, country]);
+
+  const pay = async () => {
+    setError(null);
+    if (!(value > 0)) {
+      setError(t("m.declare_amount_invalid"));
+      return;
+    }
+    if (!form.phoneValid) {
+      form.setPhoneError(
+        t(form.local ? "m.momo_phone_invalid" : "m.momo_phone_required"),
       );
-      setFeeLive(data);
+      return;
+    }
+    if (!form.provider) {
+      setError(t("payments.noProviders"));
+      return;
+    }
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    try {
+      const res = await bffFetch<Partial<TrackedPayment> & { id?: string }>(
+        "/mobile-money/initiate",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            provider: railSlug(providerOptionKey(form.provider)),
+            payerPhone: form.phone,
+            amount: value,
+            currency,
+            description: description.trim() || t("payments.defaultDesc"),
+          }),
+        },
+      );
+      haptic("success");
+      const transactionId = res.transactionId ?? res.id;
+      if (transactionId) setTracked({ ...res, transactionId });
+      else setDone(res.userInstruction || t("m.pay_success_message"));
     } catch (e) {
-      setFeeMsg(e instanceof BffError ? e.message : t("payments.feeErr"));
+      haptic("error");
+      setError(
+        isUncertain(e) ? t("m.payment_unconfirmed") : (e as Error).message,
+      );
     } finally {
-      setBusyFee(false);
+      sending.current = false;
+      setBusy(false);
     }
   };
 
-  const initiate = () =>
-    void action.mutate<Tx>(
-      "/mobile-money/initiate",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          provider: railSlug(provider),
-          payerPhone: phone.trim(),
-          amount: Number(amount),
-          currency,
-          description:
-            description.trim() || t("payments.defaultDesc"),
-        }),
-      },
-      {
-        success: t("payments.initiated"),
-        onDone: (tx) => setLastTx(tx),
-      },
-    );
-
-  const refreshTx = () => {
-    if (!lastTx?.id) return;
-    void action.mutate<Tx>(
-      `/mobile-money/${lastTx.id}/refresh`,
-      { method: "POST" },
-      {
-        success: t("payments.statusOk"),
-        onDone: (tx) => setLastTx(tx),
-      },
-    );
-  };
-
-  const loadTx = () => {
-    if (!lastTx?.id) return;
-    void action.run(async () => {
-      const tx = await bffFetch<Tx>(`/mobile-money/${lastTx.id}`);
-      setLastTx(tx);
-      return tx;
-    }, { success: t("payments.txLoaded") });
+  const reset = () => {
+    setTracked(null);
+    setDone(null);
+    setAmount("");
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("payments.title")}
-        description={t("payments.descFull")}
-      />
-
-      {(action.error || action.success) && (
-        <Alert tone={action.error ? "rose" : "teal"}>
-          {action.error ?? action.success}
-        </Alert>
+    <div className="mx-auto max-w-2xl space-y-4">
+      <TopAppBar title={t("m.pay_title")} back="/app" />
+      {status === "loading" ? (
+        <CardSkeletons />
+      ) : !canPay ? (
+        <div className="space-y-3 py-8 text-center">
+          <p className="font-semibold text-ink">{t("payments.premium")}</p>
+          <p className="text-sm text-ink-mute">{t("payments.premiumHint")}</p>
+          <Link href="/app" className="inline-flex min-h-12 items-center font-semibold text-brand-500">
+            {t("payments.backHome")}
+          </Link>
+        </div>
+      ) : done ? (
+        <div role="status" className="space-y-3 px-4 py-10 text-center">
+          <h2 className="text-xl font-bold text-ink">{t("m.pay_success_title")}</h2>
+          <p className="text-sm text-ink-mute">{done}</p>
+          <p className="font-semibold text-ink">{money(value, currency)}</p>
+          <button type="button" onClick={reset} className="min-h-[3.25rem] w-full rounded-[14px] bg-brand-500 text-sm font-semibold text-white">
+            {t("common.close")}
+          </button>
+        </div>
+      ) : (
+        <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); void pay(); }}>
+          {meta ? (
+            <p className="text-sm text-ink-mute">
+              {t("m.create_country_locked", { a: meta.name, b: `+${meta.dial.replace("+", "")}` })}
+            </p>
+          ) : null}
+          <label className="block text-sm font-medium text-ink">
+            {t("m.pay_amount", { a: currency })}
+            <input className="m-input mt-1.5" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, "").slice(0, 9))} />
+          </label>
+          {currencies.length > 1 ? (
+            <select className="m-input" aria-label={t("payments.currency")} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+              {currencies.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          ) : null}
+          <FeeCard fee={fee} currency={currency} />
+          <ProviderChoices
+            providers={form.providers}
+            selected={form.provider}
+            onSelect={form.setProviderKey}
+            loading={form.providersRes.loading}
+            error={form.providersRes.error}
+          />
+          <PhoneField dial={form.dial} local={form.local} error={form.phoneError} onChange={form.setPhone} />
+          <label className="block text-sm font-medium text-ink">
+            {t("m.parity_d_pay_description")}
+            <input className="m-input mt-1.5" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </label>
+          {error ? <Notice tone="error">{error}</Notice> : null}
+          <button type="submit" disabled={busy || !(value > 0)} className="min-h-[3.375rem] w-full rounded-[14px] bg-brand-500 text-base font-medium text-white disabled:opacity-40">
+            {busy ? t("common.loading") : t("m.pay_submit")}
+          </button>
+        </form>
       )}
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Panel title={t("payments.providers")}>
-          <div className="space-y-3">
-            <MmPayFields
-              country={market.country}
-              capability="collection"
-              provider={provider}
-              onProvider={setProvider}
-              phone={phone}
-              onPhone={setPhone}
-              currency={currency}
-              onCurrency={setCurrency}
-            />
-          </div>
-        </Panel>
-
-        <Panel title={t("payments.init")}>
-          <div className="space-y-3">
-            <Field label={t("common.amount")}>
-              <div className="relative">
-                <input
-                  className={`${inputClass} pr-16`}
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                />
-                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-bold text-ink-mute">
-                  {currency}
-                </span>
-              </div>
-            </Field>
-            <Field label={t("common.description")}>
-              <input
-                className={inputClass}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder={t("payments.defaultDesc")}
-              />
-            </Field>
-            <div className="flex flex-wrap gap-2">
-              <Btn
-                variant="secondary"
-                disabled={busyFee}
-                onClick={() => void refreshFee()}
-              >
-                {busyFee ? t("payments.calc") : t("payments.simFees")}
-              </Btn>
-              <Btn
-                disabled={
-                  action.busy ||
-                  !provider ||
-                  !phone.trim() ||
-                  Number(amount) < 1
-                }
-                onClick={initiate}
-              >
-                {action.busy ? t("payments.sending") : t("payments.payNow")}
-              </Btn>
-            </div>
-            {feeMsg && <p className="text-sm text-amber-800">{feeMsg}</p>}
-            {feeLive && (
-              <pre className="overflow-auto rounded-xl bg-brand-50 p-3 text-xs">
-                {JSON.stringify(feeLive, null, 2)}
-              </pre>
-            )}
-          </div>
-        </Panel>
-      </div>
-
-      {lastTx && (
-        <Panel title={t("payments.lastTx")}>
-          <div className="flex flex-wrap items-center gap-2">
-            {lastTx.status ? (
-              <Badge tone={statusTone(lastTx.status)}>{lastTx.status}</Badge>
-            ) : null}
-            <OperatorLogo
-              slug={lastTx.provider}
-              providerHint={lastTx.provider}
-              label={lastTx.provider}
-              size="sm"
-              showLabel
-            />
-            <span className="text-sm text-brand-800">
-              {lastTx.amount} {lastTx.currency}
-            </span>
-            <code className="text-xs text-brand-600">{lastTx.id}</code>
-          </div>
-          <div className="mt-3 flex gap-2">
-            <Btn variant="secondary" onClick={loadTx}>
-              {t("payments.seeStatus")}
-            </Btn>
-            <Btn onClick={refreshTx}>{t("payments.refreshProvider")}</Btn>
-          </div>
-          <pre className="mt-3 max-h-48 overflow-auto rounded-xl bg-brand-50 p-3 text-xs">
-            {JSON.stringify(lastTx, null, 2)}
-          </pre>
-        </Panel>
-      )}
-
-      {preview.data != null ? (
-        <Panel title={t("payments.feeRef")}>
-          <pre className="overflow-auto rounded-xl bg-brand-50 p-3 text-xs">
-            {JSON.stringify(preview.data, null, 2)}
-          </pre>
-        </Panel>
+      {tracked ? (
+        <MmTracker
+          payment={tracked}
+          confirmLabel="m.social_success_continue"
+          successMessage="m.pay_success_title"
+          onDone={reset}
+          onRetry={() => setTracked(null)}
+        />
       ) : null}
     </div>
   );

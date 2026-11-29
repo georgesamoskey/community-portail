@@ -3,14 +3,25 @@
 @tailwind utilities;
 
 :root {
+  /* Marque (Color.kt) */
+  --brand-deep: #252f61;
+  --gold-light: #d9ae6c;
+  --primary-container: #dceae1;
+  --on-primary-container: #252f61;
+  --secondary-container: #d0e4f7;
+  --on-secondary-container: #0a1f3d;
+  --outline-variant: #b0cde8;
+  --surface-variant: #e3edf8;
+  /* Barre flottante : 68px + marges */
+  --dock-space: 5.25rem;
   --background: #f4f8fc;
   --foreground: #0d1f33;
-  --surface: #ffffff;
+  --surface: #fafcff;
   --surface-raised: #fafcfe;
   --surface-sunken: #e3edf8;
-  --accent: #337ab7;
-  --accent-deep: #1a5276;
-  --accent-soft: #d6eaf8;
+  --accent: #3c4a99;
+  --accent-deep: #252f61;
+  --accent-soft: #eaedf9;
   --mint: #0e9aa7;
   --mint-soft: #c5eef1;
   --ink: #0d1f33;
@@ -18,29 +29,29 @@
   --ink-mute: #546e8a;
   --ink-faint: #7a9ab5;
   --line: rgba(13, 31, 51, 0.08);
-  --glow-brand: rgba(51, 122, 183, 0.16);
+  --glow-brand: rgba(60, 74, 153, 0.14);
   --glow-teal: rgba(14, 154, 167, 0.12);
   --body-grad-a: #f4f8fc;
   --body-grad-b: #eef4fa;
   --body-grad-c: #e8f4f5;
   --chat-bg: #f4f8fc;
   --chat-bg-top: #fafcfe;
-  --selection-fg: #0d3b6b;
+  --selection-fg: #252f61;
   --shadow-soft: 0 1px 2px rgba(10, 31, 61, 0.04), 0 8px 24px rgba(10, 31, 61, 0.06);
-  --shadow-lift: 0 12px 40px rgba(51, 122, 183, 0.18), 0 4px 12px rgba(10, 31, 61, 0.06);
+  --shadow-lift: 0 12px 40px rgba(60, 74, 153, 0.18), 0 4px 12px rgba(10, 31, 61, 0.06);
   --shadow-chat: 0 0 0 1px rgba(10, 31, 61, 0.04), 0 20px 50px rgba(10, 31, 61, 0.08);
 
   /* Trust Blue scale — ISO Color.kt */
-  --brand-50: #d6eaf8;
-  --brand-100: #b8d9f0;
-  --brand-200: #8bc0e4;
-  --brand-300: #5b9fd4;
-  --brand-400: #458fc8;
-  --brand-500: #337ab7;
-  --brand-600: #1a5276;
-  --brand-700: #0d3b6b;
-  --brand-800: #0a1f3d;
-  --brand-900: #061428;
+  --brand-50: #eaedf9;
+  --brand-100: #d6dbf3;
+  --brand-200: #b0b9e6;
+  --brand-300: #8794d6;
+  --brand-400: #5e6cba;
+  --brand-500: #3c4a99;
+  --brand-600: #323e80;
+  --brand-700: #252f61;
+  --brand-800: #1b2247;
+  --brand-900: #101530;
 
   --mint-50: #e6f7f8;
   --mint-100: #c5eef1;
@@ -67,43 +78,49 @@
 }
 
 html.dark {
-  --background: #0b1a2b;
-  --foreground: #e8f0f8;
-  --surface: #122338;
-  --surface-raised: #163049;
-  --surface-sunken: #0e1f33;
-  --accent: #5ba3d9;
-  --accent-deep: #337ab7;
-  --accent-soft: #1a3a5c;
+  --primary-container: #252f61;
+  --on-primary-container: #dceae1;
+  --secondary-container: #1a3a5c;
+  --on-secondary-container: #cce0f8;
+  --outline-variant: #2a4668;
+  --surface-variant: #0f2040;
+  --background: #0a1628;
+  --foreground: #e8f1f9;
+  --surface: #0f2040;
+  --surface-raised: #14294d;
+  --surface-sunken: #0c1b34;
+  --accent: #5e7cf7;
+  --accent-deep: #3c4a99;
+  --accent-soft: #252f61;
   --mint: #2ec4b6;
   --mint-soft: #0e3d42;
-  --ink: #e8f0f8;
+  --ink: #e8f1f9;
   --ink-soft: #c5d6e8;
   --ink-mute: #8aa4bc;
   --ink-faint: #6b849c;
   --line: rgba(232, 240, 248, 0.1);
-  --glow-brand: rgba(91, 163, 217, 0.18);
+  --glow-brand: rgba(94, 124, 247, 0.16);
   --glow-teal: rgba(46, 196, 182, 0.12);
-  --body-grad-a: #0b1a2b;
-  --body-grad-b: #0f2236;
-  --body-grad-c: #0d2830;
+  --body-grad-a: #0a1628;
+  --body-grad-b: #0c1b34;
+  --body-grad-c: #0a1628;
   --chat-bg: #0e1f33;
   --chat-bg-top: #122338;
   --selection-fg: #e8f0f8;
   --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.2), 0 8px 28px rgba(0, 0, 0, 0.28);
-  --shadow-lift: 0 12px 40px rgba(91, 163, 217, 0.22), 0 4px 12px rgba(0, 0, 0, 0.25);
+  --shadow-lift: 0 12px 40px rgba(94, 124, 247, 0.22), 0 4px 12px rgba(0, 0, 0, 0.25);
   --shadow-chat: 0 0 0 1px rgba(232, 240, 248, 0.06), 0 20px 50px rgba(0, 0, 0, 0.35);
 
-  --brand-50: #1a3a5c;
-  --brand-100: #1e4570;
-  --brand-200: #2a5a8a;
-  --brand-300: #458fc8;
-  --brand-400: #5b9fd4;
-  --brand-500: #5ba3d9;
-  --brand-600: #337ab7;
-  --brand-700: #8bc0e4;
-  --brand-800: #b8d9f0;
-  --brand-900: #d6eaf8;
+  --brand-50: #1b2247;
+  --brand-100: #252f61;
+  --brand-200: #323e80;
+  --brand-300: #4a5ab8;
+  --brand-400: #5e7cf7;
+  --brand-500: #5e7cf7;
+  --brand-600: #8ca2f9;
+  --brand-700: #a9bafb;
+  --brand-800: #c8d3fd;
+  --brand-900: #e4e9fe;
 
   --mint-50: #0e3d42;
   --mint-100: #125056;
@@ -127,6 +144,16 @@ html.dark {
   --info-border: rgba(14, 165, 233, 0.35);
 
   color-scheme: dark;
+}
+
+/* Les bordures `border-ink/…` ne génèrent pas de couleur avec des variables :
+   sans ce défaut elles apparaissent presque blanches en thème sombre. */
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
 }
 
 html.dark body {
@@ -200,15 +227,6 @@ html.akiba-standalone body {
 
 html.akiba-standalone .akiba-app-shell {
   min-height: calc(var(--app-vh, 1vh) * 100);
-}
-
-/* Dock mobile — ombre légère + isolation */
-.akiba-app-shell nav[aria-label] {
-  box-shadow: 0 -8px 24px rgba(10, 31, 61, 0.06);
-}
-
-html.dark .akiba-app-shell nav[aria-label] {
-  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.35);
 }
 
 .akiba-standalone input,
@@ -413,7 +431,7 @@ html.dark .akiba-app-shell nav[aria-label] {
 }
 
 .akiba-standalone .chat-shell {
-  height: calc(var(--app-vh, 1vh) * 100 - 4.75rem);
+  height: calc(var(--app-vh, 1vh) * 100 - var(--dock-space));
 }
 
 @supports (padding: max(0px)) {
@@ -470,90 +488,68 @@ html.dark .akiba-app-shell nav[aria-label] {
   overscroll-behavior: none;
 }
 
+/* Fil et bulles : couleurs et formes de `MessageBubble` (Android) */
 .chat-thread-bg {
-  background-color: #e7ddd4;
-  background-image:
-    radial-gradient(circle at 12px 12px, rgb(0 0 0 / 0.035) 1.2px, transparent 1.4px),
-    radial-gradient(circle at 28px 4px, rgb(0 0 0 / 0.03) 1px, transparent 1.2px),
-    linear-gradient(180deg, #efe6dc 0%, #e4d8cc 100%);
-  background-size: 36px 36px, 36px 36px, auto;
+  background-color: var(--background);
 }
 
-html.dark .chat-thread-bg {
-  background-color: #0b141a;
-  background-image:
-    radial-gradient(circle at 12px 12px, rgb(255 255 255 / 0.04) 1.2px, transparent 1.4px),
-    linear-gradient(180deg, #111b21 0%, #0b141a 100%);
-}
-
-.chat-bubble {
-  box-shadow: 0 1px 0.5px rgb(0 0 0 / 0.13);
-}
-
-.chat-bubble-in {
-  border-radius: 0 12px 12px 12px;
-  background: var(--surface, #fff);
-  color: var(--ink, #111);
-}
-
+.chat-bubble-in,
 .chat-bubble-in-cont {
-  border-radius: 12px;
+  border-radius: 20px 20px 20px 4px;
+  background: var(--surface-variant);
+  color: var(--ink);
 }
 
-.chat-bubble-out {
-  border-radius: 12px 0 12px 12px;
-  background: #d9fdd3;
-  color: #111b21;
-}
-
-html.dark .chat-bubble-out {
-  background: #005c4b;
-  color: #e9edef;
-}
-
+.chat-bubble-out,
 .chat-bubble-out-cont {
-  border-radius: 12px;
+  border-radius: 20px 20px 4px 20px;
+  background: var(--accent);
+  color: #fff;
+}
+
+html.dark .chat-bubble-out,
+html.dark .chat-bubble-out-cont {
+  color: #0a1628;
 }
 
 .chat-link {
   font-weight: 650;
-  color: #027eb5;
+  color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .chat-bubble-out .chat-link {
-  color: #075e54;
+  color: inherit;
 }
 
 html.dark .chat-bubble-out .chat-link {
-  color: #9be7ff;
+  color: inherit;
 }
 
 .chat-mention {
   font-weight: 700;
-  color: #027eb5;
-  background: rgb(2 126 181 / 0.12);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-radius: 4px;
-  padding: 0 3px;
 }
 
 .chat-bubble-out .chat-mention {
-  color: #075e54;
-  background: rgb(255 255 255 / 0.55);
+  color: inherit;
+  background: rgb(255 255 255 / 0.2);
 }
 
 html.dark .chat-bubble-out .chat-mention {
-  color: #9be7ff;
-  background: rgb(255 255 255 / 0.14);
+  color: inherit;
+  background: rgb(10 22 40 / 0.16);
 }
 
 .chat-bubble-out .chat-meta {
-  color: #667781;
+  color: rgb(255 255 255 / 0.75);
 }
 
 html.dark .chat-bubble-out .chat-meta {
-  color: rgb(255 255 255 / 0.72);
+  color: rgb(10 22 40 / 0.72);
 }
 
 .chat-tick {
@@ -569,20 +565,49 @@ html.dark .chat-bubble-out .chat-tick-read {
   color: #53bdeb;
 }
 
-.chat-list-row {
-  border-bottom: 1px solid rgb(0 0 0 / 0.04);
+.chat-room-card {
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px rgb(10 31 61 / 0.12);
 }
 
-.chat-unread-pill {
-  min-width: 1.25rem;
-  border-radius: 999px;
-  background: #25d366;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.25rem;
-  text-align: center;
-  padding: 0 5px;
+@media (max-width: 767px) {
+  .akiba-app-shell .chat-shell {
+    height: calc(
+      var(--app-vh, 1dvh) * 100 - var(--dock-space) - env(safe-area-inset-top) -
+        env(safe-area-inset-bottom)
+    );
+  }
+
+  html[data-chat-thread] .akiba-app-shell .chat-shell {
+    height: calc(var(--app-vh, 1dvh) * 100 - env(safe-area-inset-top));
+  }
+
+  html[data-chat-thread] #portal-main {
+    padding-bottom: 0;
+  }
+
+  html[data-chat-thread] .portal-bottom-nav,
+  html[data-chat-thread] .portal-more-handle {
+    display: none;
+  }
+
+  /* TopAppBar de ChatRoomScreen : fond primaire, texte blanc */
+  .chat-topbar {
+    background: #3c4a99;
+    color: #fff;
+  }
+
+  .chat-topbar > button,
+  .chat-topbar > p,
+  .chat-topbar-info p,
+  .chat-topbar-info button {
+    color: #fff;
+  }
+
+  .chat-topbar > button:hover {
+    background: rgb(255 255 255 / 0.12);
+  }
 }
 
 .online-dot {
@@ -594,11 +619,163 @@ html.dark .chat-bubble-out .chat-tick-read {
   letter-spacing: -0.03em;
 }
 
-/* Gradient splash / header ISO mobile (Navy → Trust Blue → Teal) */
+/* En-tête / splash : GradientStart → Middle → End (Color.kt), clair et sombre */
 .mobile-trust-gradient {
-  background: linear-gradient(135deg, #1a3a5c 0%, #337ab7 52%, #0e9aa7 100%);
+  background: linear-gradient(135deg, #252f61 0%, #3c4a99 52%, #5e7cf7 100%);
 }
 
-html.dark .mobile-trust-gradient {
-  background: linear-gradient(135deg, #0b1a2b 0%, #1a5276 48%, #0e7580 100%);
+/* ── App membre : rendu mobile (référence : app Android) ─────────────── */
+
+/* Police du système : Roboto sur Android, San Francisco sur iOS. */
+.akiba-app-shell {
+  --font-portal-sans: system-ui, -apple-system, Roboto;
+  --font-portal-display: system-ui, -apple-system, Roboto;
+  font-family: var(--font-portal-sans), sans-serif;
+}
+
+/* Sombre : texte marine sur primaire clair (onPrimary), pour le contraste. */
+html.dark .bg-brand-500.text-white {
+  color: #0a1628;
+}
+
+/* FloatingBottomNavigationBar */
+.portal-dock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 32rem;
+  height: 68px;
+  margin: 0 auto;
+  padding: 8px;
+  border-radius: 32px;
+  background: var(--brand-deep);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+.portal-dock-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 52px;
+  min-width: 44px;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.62);
+  transition: background-color 0.25s ease;
+}
+
+.portal-dock-icon {
+  position: relative;
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.portal-dock-label {
+  max-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  transition: max-width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease, padding 0.3s ease;
+}
+
+.portal-dock-item[data-active="true"] {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.portal-dock-item[data-active="true"] .portal-dock-icon {
+  background: var(--gold-light);
+  color: var(--brand-deep);
+}
+
+.portal-dock-item[data-active="true"] .portal-dock-label {
+  max-width: min(8rem, calc(100vw - 268px));
+  padding: 0 10px 0 6px;
+  opacity: 1;
+}
+
+.portal-dock-item:focus-visible {
+  outline: 2px solid var(--gold-light);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-dock-item,
+  .portal-dock-icon,
+  .portal-dock-label {
+    transition: none;
+  }
+}
+
+/* Carte plate Material : contour fin plutôt qu'une ombre.
+   Dans la couche `components` pour que les utilitaires (flex…) l'emportent. */
+@layer components {
+  .m-card {
+    display: block;
+    border: 1px solid var(--outline-variant);
+    border-radius: 16px;
+    background: var(--surface);
+  }
+}
+
+/* Fond uni, comme `colorScheme.background` */
+@media (max-width: 767px) {
+  .akiba-app-shell {
+    background: var(--background);
+  }
+
+  html[data-pushed] .portal-bottom-nav,
+  html[data-pushed] .portal-more-handle {
+    display: none;
+  }
+
+  /* Le bouton d'installation ne doit pas recouvrir un formulaire. */
+  html[data-pushed] .install-fab,
+  html[data-chat-thread] .install-fab {
+    display: none;
+  }
+
+  /* Écrans empilés : la file reste signalée par le bandeau du haut. */
+  html[data-pushed] .offline-queue {
+    display: none;
+  }
+
+  html[data-pushed] #portal-main {
+    padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+.m-input {
+  width: 100%;
+  min-height: 3.25rem;
+  border: 1px solid var(--outline-variant);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+/* Safari dessine sinon sa propre liste déroulante. */
+select.m-input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23546e8a'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+  background-position: right 0.5rem center;
+  background-repeat: no-repeat;
+  background-size: 1.5rem;
+}
+
+.m-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }

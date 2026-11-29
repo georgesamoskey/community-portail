@@ -213,7 +213,7 @@ export function applyTheme(mode: ThemeMode): void {
   document.documentElement.classList.toggle("dark", dark);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", dark ? "#0b1a2b" : "#337AB7");
+  if (meta) meta.setAttribute("content", dark ? "#0A1628" : "#3C4A99");
 }
 
 export async function lockPortrait(): Promise<boolean> {

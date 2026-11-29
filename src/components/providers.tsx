@@ -3,6 +3,7 @@
 import { SessionProvider } from "next-auth/react";
 import { I18nProvider } from "@/lib/i18n/context";
 import { OfflineProvider } from "@/lib/offline/context";
+import { AccountGuard } from "@/components/account-guard";
 import { PwaRegister } from "@/components/pwa-register";
 import { OnboardingGate } from "@/components/onboarding-gate";
 import { SessionLockGate } from "@/components/security-gates";
@@ -26,17 +27,19 @@ export function Providers({
   return (
     <SessionProvider>
       <I18nProvider initialLocale={locale} initialCountry={country}>
-        <OfflineProvider>
-          <PwaRegister />
-          <NativePlusBundle />
-          <EdgeSwipeBack />
-          <SwUpdateToast />
-          <SessionLockGate>
-            <PinLockGate>
-              <OnboardingGate>{children}</OnboardingGate>
-            </PinLockGate>
-          </SessionLockGate>
-        </OfflineProvider>
+        <AccountGuard>
+          <OfflineProvider>
+            <PwaRegister />
+            <NativePlusBundle />
+            <EdgeSwipeBack />
+            <SwUpdateToast />
+            <SessionLockGate>
+              <PinLockGate>
+                <OnboardingGate>{children}</OnboardingGate>
+              </PinLockGate>
+            </SessionLockGate>
+          </OfflineProvider>
+        </AccountGuard>
       </I18nProvider>
     </SessionProvider>
   );

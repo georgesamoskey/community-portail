@@ -8,6 +8,10 @@ export type PendingSyncStatus = "pending" | "syncing" | "failed";
 
 export type PendingSyncItem = {
   id: string;
+  /** Compte qui a créé l'action : elle n'est envoyée que sous ce compte. */
+  ownerId?: string;
+  /** Renseigné quand `status` vaut `failed`. */
+  failureKind?: "review" | "rejected";
   entityType: typeof TYPE_COTISATION | typeof TYPE_MESSAGE | string;
   actionType: typeof ACTION_CREATE | string;
   /** JSON string du payload métier (cotisation, etc.). */

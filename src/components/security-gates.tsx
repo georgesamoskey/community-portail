@@ -195,8 +195,18 @@ export function WebPushSettings() {
       setStatus("unsupported");
       return;
     }
-    if (Notification.permission === "denied") setStatus("denied");
-    else if (Notification.permission === "granted") setStatus("on");
+    if (Notification.permission === "denied") {
+      setStatus("denied");
+      return;
+    }
+    // L'autorisation survit à la déconnexion, pas l'abonnement.
+    void navigator.serviceWorker
+      ?.getRegistration()
+      .then((reg) => reg?.pushManager.getSubscription())
+      .then((sub) => {
+        if (sub) setStatus("on");
+      })
+      .catch(() => undefined);
   }, []);
 
   const enable = async () => {

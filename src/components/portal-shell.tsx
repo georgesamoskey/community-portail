@@ -11,6 +11,7 @@ import { useBff } from "@/lib/use-bff";
 import { initialsFrom } from "@/lib/portal-api";
 import { useI18n } from "@/lib/i18n/context";
 import {
+  FailedSyncPanel,
   OfflineBanner,
   PwaInstallPrompt,
   SyncStatusChip,
@@ -305,6 +306,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <OfflineBanner />
+      <FailedSyncPanel />
 
       <PullToRefresh onRefresh={onPullRefresh} disabled={isChat}>
         <main
@@ -312,8 +314,8 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
           className={cx(
             "portal-page mx-auto",
             isChat
-              ? "max-w-7xl px-0 pb-24 pt-0 md:px-4 md:pb-6 md:pt-4"
-              : "max-w-6xl px-4 py-6 pb-28 sm:px-6 md:pb-10",
+              ? "max-w-7xl px-0 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-0 md:px-4 md:pb-6 md:pt-4"
+              : "max-w-6xl px-4 py-6 pb-[calc(7rem+env(safe-area-inset-bottom))] sm:px-6 md:pb-10",
           )}
         >
           {!isChat ? <OfflineQueuePanel /> : null}
@@ -327,7 +329,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       {/* Handle « Plus » — swipe-up native au-dessus du dock */}
       <button
         type="button"
-        className="fixed inset-x-0 bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-[51] mx-auto flex h-5 w-full max-w-lg items-center justify-center md:hidden"
+        className="portal-more-handle fixed inset-x-0 bottom-[calc(var(--dock-space)+env(safe-area-inset-bottom))] z-[51] mx-auto flex h-5 w-full max-w-lg items-center justify-center md:hidden"
         aria-label={t("nav.more")}
         onClick={() => {
           haptic("light");
@@ -338,18 +340,22 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       </button>
 
       <nav
-        className="portal-bottom-nav fixed inset-x-0 bottom-0 z-50 border-t border-ink/[0.06] bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden"
+        className="portal-bottom-nav fixed inset-x-0 bottom-0 z-50 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-1 md:hidden"
         aria-label={t("nav.mainNav")}
       >
-        <ul className="mx-auto flex max-w-lg items-stretch justify-between px-1 pt-1">
+        <ul className="portal-dock">
           {MOBILE_DOCK.map((item) => {
             const active = isActive(item.href);
             const { Icon } = item;
             const isProfile = item.href === "/app/profile";
+            const highlighted = active || (isProfile && sheetOpen);
             return (
-              <li key={item.href} className="flex-1">
+              <li key={item.href}>
                 <Link
                   href={item.href}
+                  aria-label={item.label}
+                  aria-current={active ? "page" : undefined}
+                  data-active={highlighted}
                   data-no-transition={isProfile ? "true" : undefined}
                   onClick={(e) => {
                     if (isProfile && (active || moreActive)) {
@@ -365,35 +371,22 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
                     haptic("medium");
                     setSheetOpen(true);
                   }}
-                  className={cx(
-                    "native-pressable relative flex flex-col items-center gap-0.5 px-1 py-2 text-[10px] font-semibold tracking-wide transition",
-                    active || (isProfile && sheetOpen)
-                      ? "text-brand-600"
-                      : "text-ink-mute",
-                  )}
+                  className="portal-dock-item native-pressable"
                 >
-                  <span
-                    className={cx(
-                      "inline-flex h-8 w-8 items-center justify-center rounded-xl transition",
-                      (active || (isProfile && sheetOpen)) &&
-                        "bg-brand-50 shadow-soft",
-                    )}
-                  >
+                  <span className="portal-dock-icon">
+                    <Icon className="h-6 w-6" />
                     {isProfile && moreInviteBadge && !active ? (
-                      <span className="relative">
-                        <Icon className="h-5 w-5" />
-                        <span className="absolute -right-1 -top-0.5 h-1.5 w-1.5 rounded-full bg-brand-500" />
+                      <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--gold-light)]" />
+                    ) : null}
+                    {item.href === "/app/chat" && chatUnread > 0 ? (
+                      <span className="absolute right-0 top-0 inline-flex min-w-[1rem] items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-bold leading-4 text-white">
+                        {chatUnread > 9 ? "9+" : chatUnread}
                       </span>
-                    ) : (
-                      <Icon className="h-5 w-5" />
-                    )}
+                    ) : null}
                   </span>
-                  <span className="truncate">{item.label}</span>
-                  {item.href === "/app/chat" && chatUnread > 0 ? (
-                    <span className="absolute right-[18%] top-1 inline-flex min-w-[1rem] items-center justify-center rounded-md bg-brand-500 px-1 text-[9px] font-bold leading-3 text-white">
-                      {chatUnread > 9 ? "9+" : chatUnread}
-                    </span>
-                  ) : null}
+                  <span className="portal-dock-label" aria-hidden>
+                    {item.label}
+                  </span>
                 </Link>
               </li>
             );

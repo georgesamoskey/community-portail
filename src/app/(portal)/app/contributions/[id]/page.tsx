@@ -6,7 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useBff } from "@/lib/use-bff";
 import { useAction } from "@/lib/use-action";
-import { bffFetch, BffError } from "@/lib/bff-fetch";
+import { bffFetch } from "@/lib/bff-fetch";
 import { normalizeList } from "@/lib/portal-api";
 import {
   Alert,
@@ -16,20 +16,26 @@ import {
   Field,
   inputClass,
   money,
-  PageHeader,
   Panel,
   SegmentedTabs,
   statusTone,
 } from "@/lib/ui";
 import { markChecklist } from "@/lib/retention";
 import { useI18n } from "@/lib/i18n/context";
-import { useOffline } from "@/lib/offline/context";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
+import { StatusChip } from "@/components/mobile/material";
+import { CotisationScreen } from "@/components/mobile/cotisation-screen";
+import {
+  ContributionHero,
+  ContributionProgress,
+  SocialActions,
+  StatList,
+} from "@/components/mobile/contribution-detail";
 import { LiveActivityList, type LiveActivityItem } from "@/components/live-activity-list";
 import { LocalDataHint } from "@/components/offline-ui";
 import { MemberAvatar } from "@/components/member-avatar";
 import { MemberTrustBadge } from "@/components/member-trust-badge";
 import { useTrustBatch } from "@/lib/use-trust-batch";
-import { markPushMoment } from "@/components/push-prompt";
 import { memberDisplayName } from "@/lib/member-display";
 import { MmPayFields } from "@/components/mm-pay-fields";
 import { OperatorLogo } from "@/components/operator-logo";
@@ -47,7 +53,15 @@ type Contribution = {
   country?: string;
   isPublic?: boolean;
   deadline?: string;
-  settings?: { allOrNothing?: boolean };
+  totalCollected?: number | string;
+  participantCount?: number;
+  creator?: { id?: string };
+  participants?: Array<{ userId?: string; role?: string }>;
+  settings?: {
+    allOrNothing?: boolean;
+    minCotisation?: number;
+    maxCotisation?: number;
+  };
   chatRoomId?: string | null;
   createdBy?: string;
   creatorId?: string;
@@ -63,6 +77,7 @@ type Cotisation = {
   userId?: string;
   notes?: string;
   createdAt?: string;
+  date?: string;
 };
 
 type Payout = {
@@ -80,6 +95,10 @@ type Payout = {
 function ContributionDetailFallback() {
   const { t } = useI18n();
   return <p className="text-sm text-brand-600">{t("common.loading")}</p>;
+}
+
+function isStatus(cot: Cotisation, status: string): boolean {
+  return cot.status?.toLowerCase() === status;
 }
 
 export default function ContributionDetailPage() {
@@ -101,10 +120,8 @@ function ContributionDetailInner() {
   const declareOnLaunch =
     search.get("declare") === "1" || search.get("declare") === "true";
   const { data: session } = useSession();
-  /** ISO natif : tout membre connecté peut payer MM (pas de dead-end role). */
-  const canPay = Boolean(session?.user);
   const action = useAction();
-  const offline = useOffline();
+  const [showInvite, setShowInvite] = useState(false);
 
   const detail = useBff<Contribution>(id ? `/contributions/${id}` : null);
   const cotisations = useBff<unknown>(
@@ -120,8 +137,17 @@ function ContributionDetailInner() {
     id ? `/contributions/${id}/payouts/balance` : null,
   );
   const payMarket = useMarketCountry(detail.data?.country);
+  const myUserId = session?.user?.id;
 
   const c = detail.data;
+  // Comme sur Android : valider et rembourser sont réservés au gestionnaire.
+  const isPotAdmin =
+    !!myUserId &&
+    (c?.creator?.id === myUserId ||
+      c?.creatorId === myUserId ||
+      !!c?.participants?.some(
+        (p) => p.userId === myUserId && p.role?.toLowerCase() === "admin",
+      ));
   const cotList = normalizeList<Cotisation>(cotisations.data, [
     "items",
     "cotisations",
@@ -132,13 +158,6 @@ function ContributionDetailInner() {
     "payouts",
     "data",
   ]);
-  const [montant, setMontant] = useState("5000");
-  const [paymentMethod, setPaymentMethod] = useState("cash");
-  const [notes, setNotes] = useState("");
-  const [mmAmount, setMmAmount] = useState("5000");
-  const [mmProvider, setMmProvider] = useState("");
-  const [mmPhone, setMmPhone] = useState("");
-  const [payerUserId, setPayerUserId] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [invitePhone, setInvitePhone] = useState("");
   const [inviteMsg, setInviteMsg] = useState("");
@@ -151,7 +170,6 @@ function ContributionDetailInner() {
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editGoal, setEditGoal] = useState("");
-  const [proofFile, setProofFile] = useState<File | null>(null);
   const [inviteLinks, setInviteLinks] = useState<unknown[]>([]);
   const [lastInviteLink, setLastInviteLink] = useState<string | null>(null);
   const [inviteLinkState, setInviteLinkState] = useState<
@@ -169,12 +187,6 @@ function ContributionDetailInner() {
   const trustByUser = useTrustBatch(
     participants.map((p) => p.userId ?? p.id),
   );
-  const [mmFee, setMmFee] = useState<{
-    fee?: number;
-    total?: number;
-    amount?: number;
-    currency?: string;
-  } | null>(null);
   const [roleUserId, setRoleUserId] = useState("");
   const [roleValue, setRoleValue] = useState("member");
   const [extraInsight, setExtraInsight] = useState<{
@@ -183,12 +195,13 @@ function ContributionDetailInner() {
     live?: { items?: LiveActivityItem[] } | LiveActivityItem[] | null;
     atts?: unknown;
   } | null>(null);
-  const [tab, setTab] = useState<"overview" | "pay" | "money" | "people" | "more">(
-    highlightCotisation && !declareOnLaunch ? "money" : "pay",
+  const [tab, setTab] = useState<"overview" | "money" | "people" | "more">(
+    "money",
   );
+  const [declaring, setDeclaring] = useState(declareOnLaunch);
 
   useEffect(() => {
-    if (declareOnLaunch) setTab("pay");
+    if (declareOnLaunch) setDeclaring(true);
     else if (highlightCotisation) setTab("money");
   }, [declareOnLaunch, highlightCotisation]);
 
@@ -213,35 +226,6 @@ function ContributionDetailInner() {
     };
   }, [id]);
 
-  // Préremplir MM : montant unique, 1er provider, téléphone du profil
-  useEffect(() => {
-    setMmAmount(montant);
-  }, [montant]);
-
-  useEffect(() => {
-    if (mmPhone) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const me = await bffFetch<{
-          id?: string;
-          phone?: string;
-          phoneNumber?: string;
-        }>("/users/me");
-        if (cancelled) return;
-        if (me?.id && !payerUserId) setPayerUserId(me.id);
-        const phone = me?.phone ?? me?.phoneNumber ?? "";
-        if (phone) setMmPhone(phone);
-      } catch {
-        /* optional */
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const defaultPayoutReason = t("pots.defaultPayout");
   const effectivePayoutReason = payoutReason || defaultPayoutReason;
 
@@ -251,100 +235,6 @@ function ContributionDetailInner() {
     void stats.refresh();
     void payouts.refresh();
     void balance.refresh();
-  };
-
-  const declareCotisation = () =>
-    void action.run(async () => {
-      const body = {
-        contributionId: id,
-        montant: Number(montant),
-        paymentMethod,
-        notes: notes || undefined,
-      };
-      try {
-        if (!offline.online) {
-          await offline.enqueueCotisation(body);
-          markChecklist("paid_or_cotised");
-          return { queued: true };
-        }
-        await bffFetch("/cotisations", {
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-        markChecklist("paid_or_cotised");
-        reload();
-        return { queued: false };
-      } catch (e) {
-        if (e instanceof BffError && (e.status === 0 || e.code === "NETWORK_ERROR")) {
-          await offline.enqueueCotisation(body);
-          markChecklist("paid_or_cotised");
-          return { queued: true };
-        }
-        throw e;
-      }
-    }, {
-      success: (r) =>
-        r?.queued ? t("pwa.queuedOk") : t("pots.okDeclared"),
-    });
-
-  const payMm = async () => {
-    let uid = payerUserId;
-    if (!uid && offline.online) {
-      try {
-        const me = await bffFetch<{ id?: string }>("/users/me");
-        uid = me?.id ?? "";
-        setPayerUserId(uid);
-      } catch {
-        /* ignore */
-      }
-    }
-    void action.run(async () => {
-      const mmPayload = {
-        contributionId: id,
-        montant: Number(mmAmount),
-        paymentMethod: "mobile_money",
-        notes: notes || undefined,
-        mobileMoney: {
-          provider: railSlug(mmProvider),
-          payerPhone: mmPhone,
-          amount: Number(mmAmount),
-        },
-      };
-      try {
-        if (!offline.online) {
-          await offline.enqueueCotisation(mmPayload);
-          markChecklist("paid_or_cotised");
-          return { queued: true };
-        }
-        await bffFetch(`/contributions/${id}/mobile-money/pay`, {
-          method: "POST",
-          body: JSON.stringify({
-            payerUserId: uid,
-            amount: Number(mmAmount),
-            provider: railSlug(mmProvider),
-            payerPhone: mmPhone,
-            notes: notes || undefined,
-          }),
-        });
-        markChecklist("paid_or_cotised");
-        markPushMoment("pay");
-        reload();
-        return { queued: false };
-      } catch (e) {
-        if (
-          e instanceof BffError &&
-          (e.status === 0 || e.code === "NETWORK_ERROR")
-        ) {
-          await offline.enqueueCotisation(mmPayload);
-          markChecklist("paid_or_cotised");
-          return { queued: true };
-        }
-        throw e;
-      }
-    }, {
-      success: (r) =>
-        r?.queued ? t("pwa.queuedMm") : t("pots.okMm"),
-    });
   };
 
   const lifecycle = (actionName: "activate" | "close" | "reopen" | "archive") =>
@@ -431,43 +321,6 @@ function ContributionDetailInner() {
       { success: t("pots.okUpdated"), onDone: reload },
     );
 
-  const declareWithProof = () => {
-    if (!proofFile) {
-      void action.run(async () => {
-        throw new Error(t("pots.needProof"));
-      });
-      return;
-    }
-    const fd = new FormData();
-    fd.append("contributionId", id);
-    fd.append("montant", montant);
-    fd.append("paymentMethod", paymentMethod);
-    if (notes) fd.append("notes", notes);
-    fd.append("proof", proofFile);
-    void action.run(
-      async () => {
-        const { bffApi } = await import("@/lib/bff");
-        const res = await fetch(bffApi("/cotisations/with-proof"), {
-          method: "POST",
-          credentials: "include",
-          body: fd,
-        });
-        if (!res.ok) {
-          const t = await res.text();
-          throw new Error(t || `Erreur ${res.status}`);
-        }
-        return res.json();
-      },
-      {
-        success: t("pots.okProof"),
-        onDone: () => {
-          markChecklist("paid_or_cotised");
-          reload();
-        },
-      },
-    );
-  };
-
   const loadParticipants = () =>
     void action.run(async () => {
       // détail contribution peut déjà contenir participants
@@ -529,28 +382,6 @@ function ContributionDetailInner() {
       { success: t("pots.okRefunds"), onDone: reload },
     );
   };
-
-  const loadMmFee = () =>
-    void action.run(async () => {
-      const q = new URLSearchParams({
-        amount: mmAmount,
-        payerPhone: mmPhone || "",
-      });
-      const data = await bffFetch<{
-        fee?: number;
-        fees?: number;
-        total?: number;
-        amount?: number;
-        currency?: string;
-      }>(`/contributions/${id}/mobile-money/fee-preview?${q}`);
-      setMmFee({
-        fee: data.fee ?? data.fees,
-        total: data.total,
-        amount: data.amount,
-        currency: data.currency,
-      });
-      return data;
-    }, { success: t("pots.okFees") });
 
   const exportContribution = (format: "csv" | "pdf" | "excel") =>
     void action.run(async () => {
@@ -672,35 +503,36 @@ function ContributionDetailInner() {
 
   if (!id) return <Alert tone="rose">{t("pots.missingId")}</Alert>;
 
+  if (declaring && c) {
+    return (
+      <CotisationScreen
+        contributionId={id}
+        pot={c}
+        onClose={(sent) => {
+          setDeclaring(false);
+          // Retire `?declare=1` pour ne pas rouvrir l'écran au retour.
+          window.history.replaceState(null, "", window.location.pathname);
+          if (sent) {
+            setTab("money");
+            reload();
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       <LocalDataHint show={detail.fromCache || cotisations.fromCache} />
-      <PageHeader
-        title={c?.title ?? t("pots.detailFallback")}
-        description={
-          c?.description ?? t("pots.detailDesc")
-        }
+      <TopAppBar
+        title={t("m.detail_screen_title")}
+        back="/app/contributions"
         actions={
-          <>
-            <Link
-              href="/app/contributions"
-              className="rounded-xl border border-brand-200 bg-surface px-3.5 py-2 text-sm font-semibold text-brand-800"
-            >
-              {t("common.list")}
-            </Link>
-            {c?.chatRoomId ? (
-              <Link
-                href={`/app/chat?room=${c.chatRoomId}`}
-                onClick={() => markChecklist("joined_chat")}
-                className="rounded-xl bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white"
-              >
-                {t("common.discuss")}
-              </Link>
-            ) : null}
-            <Btn variant="secondary" onClick={reload}>
-              {t("common.refresh")}
-            </Btn>
-          </>
+          <button type="button" onClick={reload} aria-label={t("common.refresh")} className="inline-flex h-12 w-12 items-center justify-center">
+            <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+            </svg>
+          </button>
         }
       />
 
@@ -714,46 +546,38 @@ function ContributionDetailInner() {
 
       {c && (
         <>
-          <div className="flex flex-wrap gap-2">
-            {c.status ? (
-              <Badge tone={statusTone(c.status)}>{c.status}</Badge>
-            ) : null}
-            <Badge>
-              {t("pots.goalBadge", { amount: money(c.financialGoal, displayCurrency(c.currency, c.country)) })}
-            </Badge>
-            {c.isPublic ? <Badge tone="info">{t("common.public")}</Badge> : null}
-            {c.settings?.allOrNothing ? (
-              <Badge tone="warn">{t("pots.allOrNothingBadge")}</Badge>
-            ) : null}
-            {balance.data && (
-              <Badge tone="ok">
-                {t("pots.balance", {
-                  amount: money(
-                    balance.data.available ?? balance.data.balance,
-                    balance.data.currency ?? displayCurrency(c.currency, c.country),
-                  ),
-                })}
-              </Badge>
-            )}
-          </div>
+          <ContributionHero
+            title={c.title ?? t("pots.detailFallback")}
+            description={c.description}
+            status={c.status}
+            isPublic={c.isPublic}
+          />
+          <SocialActions
+            chatHref={c.chatRoomId ? `/app/chat?room=${c.chatRoomId}` : null}
+            onChat={() => markChecklist("joined_chat")}
+            onDonate={
+              c.status?.toLowerCase() === "active"
+                ? () => setDeclaring(true)
+                : null
+            }
+            onInvite={
+              inviteLinkState !== "denied"
+                ? () => setShowInvite((v) => !v)
+                : null
+            }
+          />
+          <ContributionProgress
+            collected={Number(c.totalCollected ?? 0)}
+            goal={Number(c.financialGoal ?? 0)}
+            currency={displayCurrency(c.currency, c.country)}
+            allOrNothing={!!c.settings?.allOrNothing}
+            active={c.status?.toLowerCase() === "active"}
+            deadline={c.deadline}
+            participants={c.participantCount}
+            available={balance.data?.available ?? balance.data?.balance}
+          />
 
-          {c.chatRoomId ? (
-            <a
-              href={`/app/chat?room=${c.chatRoomId}`}
-              onClick={() => markChecklist("joined_chat")}
-              className="flex items-center justify-between gap-3 rounded-2xl border border-brand-200/70 bg-gradient-to-r from-brand-50 to-mint-50 px-4 py-3 text-sm shadow-soft transition hover:shadow-lift"
-            >
-              <span>
-                <span className="font-bold text-ink">{t("pots.chatContinue")}</span>
-                <span className="mt-0.5 block text-ink-mute">
-                  {t("pots.chatSub")}
-                </span>
-              </span>
-              <span className="font-bold text-brand-600">{t("common.open")} →</span>
-            </a>
-          ) : null}
-
-          {inviteLinkState !== "denied" ? (
+          {showInvite && inviteLinkState !== "denied" ? (
             <Panel title={t("pots.invitations")}>
               <InviteLinkPanel
                 hint={t("invite.shareHintPot")}
@@ -854,11 +678,11 @@ function ContributionDetailInner() {
             </Panel>
           ) : null}
 
+          <div id="pot-sections" className="scroll-mt-20" />
           <SegmentedTabs
             value={tab}
             onChange={setTab}
             tabs={[
-              { id: "pay", label: t("pots.tabPay"), hint: t("pots.tabPayHint") },
               { id: "money", label: t("pots.tabMoney"), hint: t("pots.tabMoneyHint") },
               { id: "people", label: t("pots.tabPeople"), hint: t("pots.tabPeopleHint") },
               { id: "overview", label: t("pots.tabOverview"), hint: t("pots.tabOverviewHint") },
@@ -885,10 +709,8 @@ function ContributionDetailInner() {
           ) : null}
 
           {stats.data && (
-            <Panel title={t("pots.stats")}>
-              <pre className="max-h-40 overflow-auto rounded-xl bg-brand-50 p-3 text-xs">
-                {JSON.stringify(stats.data, null, 2)}
-              </pre>
+            <Panel title={t("m.contribution_more_statistics")}>
+              <StatList data={stats.data} />
             </Panel>
           )}
 
@@ -959,154 +781,9 @@ function ContributionDetailInner() {
             </div>
           )}
 
-          {tab === "pay" && (
-            <>
-            {c.settings?.allOrNothing ? (
-              <Alert tone="teal">{t("pots.allOrNothingPay")}</Alert>
-            ) : null}
-            <div className="space-y-4">
-          <div className="grid gap-4 lg:grid-cols-2">
-            <Panel title={t("pots.declare")}>
-              <div className="grid gap-3">
-                <Field label={t("common.amount")}>
-                  <input
-                    className={inputClass}
-                    type="number"
-                    min={100}
-                    value={montant}
-                    onChange={(e) => setMontant(e.target.value)}
-                  />
-                </Field>
-                <Field label={t("common.method")}>
-                  <select
-                    className={inputClass}
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                  >
-                    <option value="cash">{t("tontines.cash")}</option>
-                    <option value="mobile_money">{t("tontines.mm")}</option>
-                    <option value="bank_transfer">{t("tontines.transfer")}</option>
-                    <option value="other">{t("pots.other")}</option>
-                  </select>
-                </Field>
-                <Field label={t("common.notes")}>
-                  <input
-                    className={inputClass}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                  />
-                </Field>
-                <Btn
-                  disabled={action.busy || Number(montant) < 100}
-                  onClick={declareCotisation}
-                >
-                  {t("pots.declareBtn")}
-                </Btn>
-                <Field label={t("pots.proof")}>
-                  <input
-                    type="file"
-                    accept="image/*,.pdf"
-                    className="mt-1 block w-full text-xs"
-                    onChange={(e) =>
-                      setProofFile(e.target.files?.[0] ?? null)
-                    }
-                  />
-                </Field>
-                <Btn
-                  variant="secondary"
-                  disabled={action.busy || !proofFile || Number(montant) < 100}
-                  onClick={declareWithProof}
-                >
-                  {t("pots.declareProof")}
-                </Btn>
-              </div>
-            </Panel>
-
-            <Panel title={t("pots.payMm")}>
-              {!canPay ? (
-                <Alert>
-                  {t("pots.needPayments")}
-                </Alert>
-              ) : (
-                <div className="grid gap-3">
-                  <p className="text-xs text-ink-mute">{t("pots.payMmHint")}</p>
-                  <Field label={t("common.amount")}>
-                    <div className="relative">
-                      <input
-                        className={`${inputClass} pr-16`}
-                        type="number"
-                        value={mmAmount}
-                        onChange={(e) => {
-                          setMmAmount(e.target.value);
-                          setMontant(e.target.value);
-                        }}
-                      />
-                      <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs font-bold text-ink-mute">
-                        {displayCurrency(c.currency, c.country)}
-                      </span>
-                    </div>
-                  </Field>
-                  <MmPayFields
-                    country={payMarket.country || c.country || ""}
-                    currency={displayCurrency(c.currency, c.country)}
-                    capability="collection"
-                    provider={mmProvider}
-                    onProvider={setMmProvider}
-                    phone={mmPhone}
-                    onPhone={setMmPhone}
-                  />
-                  <Btn
-                    disabled={
-                      action.busy || !mmProvider || !mmPhone || !mmAmount
-                    }
-                    onClick={() => void payMm()}
-                  >
-                    {t("common.pay")}
-                  </Btn>
-                  <Btn
-                    variant="secondary"
-                    disabled={!mmAmount}
-                    onClick={loadMmFee}
-                  >
-                    {t("tontines.feePreview")}
-                  </Btn>
-                  {mmFee != null && (
-                    <p className="rounded-xl bg-mint-50 px-3 py-2 text-sm font-semibold text-mint-900">
-                      {t("pots.feeLine", {
-                        fee: String(
-                          mmFee.fee ??
-                            (mmFee as { fees?: number }).fees ??
-                            "—",
-                        ),
-                        total: String(
-                          mmFee.total ?? mmFee.amount ?? mmAmount,
-                        ),
-                      })}
-                    </p>
-                  )}
-                </div>
-              )}
-            </Panel>
-          </div>
-            </div>
-          </>
-          )}
-
           {tab === "money" && (
             <div className="space-y-4">
           <Panel title={t("pots.cotisations", { n: cotList.length })}>
-            <div className="mb-3 flex flex-wrap gap-2">
-              <Field label={t("pots.rejectReason")}>
-                <input
-                  className={inputClass}
-                  value={rejectReason}
-                  onChange={(e) => setRejectReason(e.target.value)}
-                />
-              </Field>
-              <Btn variant="danger" className="self-end" onClick={refundAll}>
-                {t("pots.refundAll")}
-              </Btn>
-            </div>
             {cotList.length === 0 ? (
               <EmptyState>{t("pots.noCotisations")}</EmptyState>
             ) : (
@@ -1123,61 +800,60 @@ function ContributionDetailInner() {
                         {money(cot.montant ?? cot.amount, displayCurrency(c.currency, c.country))}
                       </p>
                       <p className="text-xs text-brand-600">
-                        {cot.paymentMethod ?? "—"} · {cot.createdAt ?? ""}
+                        {cot.paymentMethod?.replace(/_/g, " ") ?? "—"} ·{" "}
+                        {cot.date || cot.createdAt
+                          ? new Date(cot.date ?? cot.createdAt!).toLocaleString()
+                          : ""}
                         {cot.notes ? ` · ${cot.notes}` : ""}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {cot.status ? (
-                        <Badge tone={statusTone(cot.status)}>{cot.status}</Badge>
-                      ) : null}
-                      {cot.id ? (
+                      {cot.status ? <StatusChip status={cot.status} /> : null}
+                      {cot.id && isPotAdmin && isStatus(cot, "pending") ? (
                         <>
-                          <Btn
-                            variant="secondary"
-                            className="text-xs"
-                            onClick={() => confirmCot(cot.id!)}
-                          >
+                          <Btn variant="secondary" className="text-xs" onClick={() => confirmCot(cot.id!)}>
                             {t("common.confirm")}
                           </Btn>
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() => rejectCot(cot.id!)}
-                          >
+                          <Btn variant="ghost" className="text-xs" onClick={() => rejectCot(cot.id!)}>
                             {t("common.reject")}
                           </Btn>
-                          <Btn
-                            variant="danger"
-                            className="text-xs"
-                            onClick={() => deleteCot(cot.id!)}
-                          >
-                            {t("common.cancel")}
-                          </Btn>
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() => refundCot(cot.id!)}
-                          >
-                            {t("pots.refund")}
-                          </Btn>
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() => markRefunded(cot.id!)}
-                          >
-                            {t("pots.markedRefunded")}
-                          </Btn>
                         </>
+                      ) : null}
+                      {cot.id && cot.userId === myUserId && isStatus(cot, "pending") ? (
+                        <Btn variant="danger" className="text-xs" onClick={() => deleteCot(cot.id!)}>
+                          {t("common.cancel")}
+                        </Btn>
+                      ) : null}
+                      {cot.id && isPotAdmin && isStatus(cot, "confirmed") ? (
+                        <Btn variant="ghost" className="text-xs" onClick={() => refundCot(cot.id!)}>
+                          {t("pots.refund")}
+                        </Btn>
+                      ) : null}
+                      {cot.id && isPotAdmin && isStatus(cot, "refund_pending") ? (
+                        <Btn variant="ghost" className="text-xs" onClick={() => markRefunded(cot.id!)}>
+                          {t("pots.markedRefunded")}
+                        </Btn>
                       ) : null}
                     </div>
                   </li>
                 ))}
               </ul>
             )}
+            <div className={isPotAdmin ? "mt-4 flex flex-wrap gap-2 border-t border-ink/[0.06] pt-4" : "hidden"}>
+              <Field label={t("pots.rejectReason")}>
+                <input
+                  className={inputClass}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                />
+              </Field>
+              <Btn variant="danger" className="self-end" onClick={refundAll}>
+                {t("pots.refundAll")}
+              </Btn>
+            </div>
           </Panel>
 
-            <Panel title={t("pots.requestPayout")}>
+            <Panel title={t("pots.requestPayout")} className={isPotAdmin ? undefined : "hidden"}>
               {c.status !== "closed" && c.status !== "archived" ? (
                 <p className="mb-3 text-sm text-brand-800">{t("pots.payoutLocked")}</p>
               ) : null}

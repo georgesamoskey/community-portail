@@ -62,7 +62,7 @@ const securityHeaders = [
   { key: "Cross-Origin-Resource-Policy", value: "same-site" },
   {
     key: "Permissions-Policy",
-    value: "camera=(self), microphone=(self), geolocation=(), interest-cohort=()",
+    value: "camera=(self), microphone=(self), geolocation=(self), interest-cohort=()",
   },
   ...(isProd
     ? [

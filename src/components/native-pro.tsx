@@ -272,6 +272,17 @@ export function SkeletonList({ n = 4 }: { n?: number }) {
   );
 }
 
+function describeQueued(raw: string): string {
+  try {
+    const p = JSON.parse(raw) as { montant?: number; paymentMethod?: string };
+    return [p.montant?.toLocaleString(), p.paymentMethod?.replace(/_/g, " ")]
+      .filter(Boolean)
+      .join(" · ");
+  } catch {
+    return "";
+  }
+}
+
 /** File d’attente offline visible. */
 export function OfflineQueuePanel() {
   const offline = useOfflineOptional();
@@ -279,7 +290,7 @@ export function OfflineQueuePanel() {
   if (!offline || offline.pendingCount === 0) return null;
 
   return (
-    <div className="mb-4 rounded-2xl border border-[color:var(--warn-border)] bg-[var(--warn-bg)] p-3">
+    <div className="offline-queue mb-4 rounded-2xl border border-[color:var(--warn-border)] bg-[var(--warn-bg)] p-3">
       <div className="flex items-center justify-between gap-2">
         <div>
           <p className="text-sm font-bold text-[color:var(--warn-fg)]">
@@ -304,9 +315,12 @@ export function OfflineQueuePanel() {
         </button>
       </div>
       <ul className="mt-2 max-h-28 space-y-1 overflow-y-auto text-[11px] text-[color:var(--warn-fg)] opacity-90">
-        {offline.pending.slice(0, 8).map((p) => (
+        {offline.pending
+          .filter((p) => p.status !== "failed")
+          .slice(0, 8)
+          .map((p) => (
           <li key={p.id} className="truncate font-medium">
-            · {p.entityType}/{p.actionType} · {p.id.slice(0, 8)}
+            · {describeQueued(p.payload)}
           </li>
         ))}
       </ul>

@@ -3,21 +3,30 @@
  * - enqueue cotisations → IndexedDB
  * - flush via POST /regional/offline/sync (+ checksum MD5)
  * - prepare via POST /regional/offline/prepare au retour réseau
+ * - une action n'est envoyée que sous le compte qui l'a créée, et n'est
+ *   jamais supprimée sans envoi réussi ou demande de l'utilisateur
  */
 
 import { bffFetch, BffError } from "@/lib/bff-fetch";
 import { flushChatOutbox } from "@/lib/flush-chat-outbox";
 import { checksumForData } from "./checksum";
 import {
-  countPending,
   deletePending,
-  gcPending,
   getLastPrepareMeta,
   listPending,
-  markPendingFailed,
+  markPendingAttempt,
   savePreparedBundle,
   upsertPending,
 } from "./db";
+import { ensureOwner } from "./account";
+import { withLock } from "./lock";
+import { getOwner, isOwnedBy } from "./owner-key";
+import {
+  MAX_AUTO_ATTEMPTS,
+  verdictForRequestError,
+  verdictForResult,
+  type SyncVerdict,
+} from "./sync-policy";
 import {
   ACTION_CREATE,
   TYPE_COTISATION,
@@ -33,7 +42,6 @@ const PERIODIC_FLUSH_MS = 15 * 60 * 1000;
 
 type Listener = () => void;
 
-let flushing = false;
 let started = false;
 let periodicTimer: ReturnType<typeof setInterval> | null = null;
 const listeners = new Set<Listener>();
@@ -77,6 +85,7 @@ export async function enqueueCotisation(
     actionType: ACTION_CREATE,
     payload: JSON.stringify(payload),
     clientId: clientId ?? id,
+    ownerId: getOwner() ?? undefined,
     status: "pending",
     attempts: 0,
     lastError: null,
@@ -103,94 +112,64 @@ function parseCotisationPayload(
   }
 }
 
+function isMobileMoney(payload: OfflineCotisationPayload): boolean {
+  return payload.paymentMethod?.toLowerCase() === "mobile_money";
+}
+
+type Outcome = { action: PendingSyncItem; verdict: SyncVerdict; error: string };
+
 async function syncCotisationBatch(
   actions: PendingSyncItem[],
-): Promise<{ okIds: string[]; failed: Array<{ id: string; error: string; permanent: boolean }> }> {
-  const items: OfflineBundleItem[] = [];
-  const byLocalId = new Map<string, PendingSyncItem>();
-  const invalid: Array<{ id: string; error: string; permanent: boolean }> = [];
+): Promise<Outcome[]> {
+  const outcomes: Outcome[] = [];
+  const sent: Array<{ action: PendingSyncItem; item: OfflineBundleItem }> = [];
 
   for (const action of actions) {
-    if (action.actionType !== ACTION_CREATE) {
-      invalid.push({
-        id: action.id,
-        error: "Action non supportée",
-        permanent: true,
-      });
-      continue;
-    }
     const payload = parseCotisationPayload(action.payload);
-    if (!payload) {
-      invalid.push({
-        id: action.id,
-        error: "Payload invalide",
-        permanent: true,
+    if (action.actionType !== ACTION_CREATE || !payload) {
+      outcomes.push({
+        action,
+        verdict: "rejected",
+        error: payload ? "Action non supportée" : "Payload invalide",
       });
       continue;
     }
-    const localId = action.clientId?.trim() || action.id;
-    byLocalId.set(localId, action);
-    items.push({
-      type: "cotisation",
-      id: localId,
-      updatedAt: new Date().toISOString(),
-      operation: "create",
-      payload,
+    sent.push({
+      action,
+      item: {
+        type: "cotisation",
+        id: action.clientId?.trim() || action.id,
+        updatedAt: new Date().toISOString(),
+        operation: "create",
+        payload,
+      },
     });
   }
 
-  if (items.length === 0) {
-    return { okIds: [], failed: invalid };
-  }
+  if (sent.length === 0) return outcomes;
+  const items = sent.map((s) => s.item);
 
-  const checksum = checksumForData(items);
   try {
     const response = await bffFetch<OfflineSyncResponse>(
       "/regional/offline/sync",
       {
         method: "POST",
-        body: JSON.stringify({ data: items, checksum }),
+        body: JSON.stringify({ data: items, checksum: checksumForData(items) }),
       },
     );
 
-    const okIds: string[] = [];
-    const failed = [...invalid];
     const mmIds: string[] = [];
-
-    for (const result of response.results ?? []) {
-      const action = byLocalId.get(result.localId);
-      if (!action) continue;
-      if (result.status === "synced" || result.status === "skipped") {
-        okIds.push(action.id);
-        const isMm =
-          items.find((i) => i.id === result.localId)?.payload.paymentMethod
-            ?.toLowerCase() === "mobile_money";
-        if (isMm && result.cotisationId) mmIds.push(result.cotisationId);
-      } else if (result.status === "conflict") {
-        failed.push({
-          id: action.id,
-          error: result.error || "Conflit de synchronisation",
-          permanent: true,
-        });
-      } else {
-        failed.push({
-          id: action.id,
-          error: result.error || "Échec sync",
-          permanent: false,
-        });
-      }
-    }
-
-    for (const action of actions) {
-      if (
-        !okIds.includes(action.id) &&
-        !failed.some((f) => f.id === action.id)
-      ) {
-        failed.push({
-          id: action.id,
-          error: "Réponse sync absente",
-          permanent: true,
-        });
+    for (const { action, item } of sent) {
+      const result = response.results?.find((r) => r.localId === item.id);
+      const mm = isMobileMoney(item.payload);
+      const verdict = verdictForResult(result, mm);
+      outcomes.push({
+        action,
+        verdict,
+        error: result?.error || "Réponse de synchronisation incomplète",
+      });
+      if (verdict === "done" && mm && result?.cotisationId) {
+        mmIds.push(result.cotisationId);
       }
     }
 
@@ -200,72 +179,112 @@ async function syncCotisationBatch(
         body: JSON.stringify({ cotisationIds: [...new Set(mmIds)].slice(0, 50) }),
       }).catch(() => undefined);
     }
-
-    return { okIds, failed };
   } catch (e) {
-    const msg = e instanceof BffError ? e.message : (e as Error).message;
-    const permanent =
-      e instanceof BffError && e.status >= 400 && e.status < 500 && e.status !== 0;
-    return {
-      okIds: [],
-      failed: [
-        ...invalid,
-        ...actions.map((a) => ({
-          id: a.id,
-          error: msg || "Erreur réseau",
-          permanent,
-        })),
-      ],
-    };
+    const status = e instanceof BffError ? e.status : 0;
+    for (const { action, item } of sent) {
+      outcomes.push({
+        action,
+        verdict: verdictForRequestError(status, isMobileMoney(item.payload)),
+        error: (e as Error).message || "Erreur réseau",
+      });
+    }
   }
+  return outcomes;
 }
 
-export async function flushPendingSync(opts?: {
-  includeFailed?: boolean;
-}): Promise<{
+/**
+ * Un élément resté en `syncing` vient d'une page fermée pendant l'envoi.
+ * Les espèces ne sont pas renvoyées d'office (doublon possible).
+ */
+async function recoverInterrupted(
+  items: PendingSyncItem[],
+): Promise<PendingSyncItem[]> {
+  const ready: PendingSyncItem[] = [];
+  for (const item of items) {
+    if (item.status === "pending") ready.push(item);
+    if (item.status !== "syncing") continue;
+    const payload = parseCotisationPayload(item.payload);
+    if (payload && isMobileMoney(payload)) {
+      ready.push(item);
+    } else {
+      await markPendingAttempt(item, {
+        error: "Envoi interrompu",
+        failureKind: "review",
+      });
+    }
+  }
+  return ready;
+}
+
+/** Envoie les actions en attente. Les échecs ne repartent que via `retryPending`. */
+export async function flushPendingSync(): Promise<{
   synced: number;
   failed: number;
 }> {
-  if (flushing || !isOnline()) return { synced: 0, failed: 0 };
-  flushing = true;
-  let synced = 0;
-  let failed = 0;
-  try {
-    await gcPending();
-    const all = await listPending();
-    const cotisations = all.filter((a) => {
-      if (a.entityType !== TYPE_COTISATION) return false;
-      if (!opts?.includeFailed && a.status === "failed") return false;
-      return true;
-    });
-    if (cotisations.length === 0) return { synced: 0, failed: 0 };
+  const nothing = { synced: 0, failed: 0 };
+  if (!isOnline()) return nothing;
+  const run = await withLock("akiba-sync-cotisations", async () => {
+    const owner = await ensureOwner();
+    if (!owner) return nothing;
+    const mine = (await listPending()).filter(
+      (a) => a.entityType === TYPE_COTISATION && isOwnedBy(a.ownerId, owner),
+    );
+    const ready = await recoverInterrupted(mine);
+    if (ready.length === 0) {
+      notify();
+      return nothing;
+    }
 
-    for (const a of cotisations) {
+    for (const a of ready) {
       await upsertPending({ ...a, status: "syncing", updatedAt: Date.now() });
     }
     notify();
 
-    const result = await syncCotisationBatch(cotisations);
-    for (const id of result.okIds) {
-      await deletePending(id);
-      synced++;
-    }
-    for (const f of result.failed) {
-      await markPendingFailed(f.id, f.error);
-      if (f.permanent) {
-        /* leave as failed for UI */
+    let synced = 0;
+    let failed = 0;
+    for (const { action, verdict, error } of await syncCotisationBatch(ready)) {
+      if (verdict === "done") {
+        await deletePending(action.id);
+        synced++;
+        continue;
       }
       failed++;
+      const exhausted = action.attempts + 1 >= MAX_AUTO_ATTEMPTS;
+      await markPendingAttempt(action, {
+        error,
+        failureKind:
+          verdict === "retry" ? (exhausted ? "review" : undefined) : verdict,
+      });
     }
     notify();
     return { synced, failed };
-  } finally {
-    flushing = false;
-  }
+  });
+  return run ?? nothing;
+}
+
+/** Renvoi demandé explicitement par l'utilisateur. */
+export async function retryPending(id: string): Promise<void> {
+  const item = (await listPendingActions()).find((a) => a.id === id);
+  if (!item) return;
+  await upsertPending({
+    ...item,
+    status: "pending",
+    failureKind: undefined,
+    attempts: 0,
+    updatedAt: Date.now(),
+  });
+  notify();
+  await flushPendingSync();
+}
+
+/** Suppression demandée explicitement par l'utilisateur. */
+export async function discardPending(id: string): Promise<void> {
+  await deletePending(id);
+  notify();
 }
 
 export async function prepareForOffline(force = false): Promise<number> {
-  if (!isOnline()) return 0;
+  if (!isOnline() || !(await ensureOwner())) return 0;
   if (!force) {
     const meta = await getLastPrepareMeta();
     if (meta && Date.now() - meta.at < PREPARE_MIN_INTERVAL_MS) {
@@ -293,11 +312,15 @@ export async function prepareForOffline(force = false): Promise<number> {
 }
 
 export async function getPendingCount(): Promise<number> {
-  return countPending();
+  const rows = await listPendingActions();
+  return rows.filter((r) => r.status !== "failed").length;
 }
 
+/** Actions du compte courant. */
 export async function listPendingActions(): Promise<PendingSyncItem[]> {
-  return listPending();
+  const owner = getOwner();
+  const rows = await listPending();
+  return rows.filter((r) => isOwnedBy(r.ownerId, owner));
 }
 
 /** Démarre observe réseau + flush périodique (comme WorkManager 15 min). */

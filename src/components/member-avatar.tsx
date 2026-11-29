@@ -8,10 +8,10 @@ import { resolveMediaUrl } from "@/lib/media-url";
 type Size = "xs" | "sm" | "md" | "lg";
 
 const sizeClass: Record<Size, string> = {
-  xs: "h-7 w-7 text-[9px] rounded-lg",
-  sm: "h-8 w-8 text-[10px] rounded-xl",
-  md: "h-10 w-10 text-xs rounded-xl",
-  lg: "h-14 w-14 text-sm rounded-2xl",
+  xs: "h-7 w-7 text-[9px] rounded-full",
+  sm: "h-8 w-8 text-[10px] rounded-full",
+  md: "h-10 w-10 text-xs rounded-full",
+  lg: "h-14 w-14 text-sm rounded-full",
 };
 
 type Props = {
@@ -49,10 +49,10 @@ export function MemberAvatar({
       <span
         className={cx(
           "absolute inset-0 inline-flex items-center justify-center overflow-hidden bg-gradient-to-br from-brand-500 via-brand-600 to-mint-600 font-bold text-white shadow-soft",
-          size === "xs" && "rounded-lg text-[9px]",
-          size === "sm" && "rounded-xl text-[10px]",
-          size === "md" && "rounded-xl text-xs",
-          size === "lg" && "rounded-2xl text-sm",
+          size === "xs" && "rounded-full text-[9px]",
+          size === "sm" && "rounded-full text-[10px]",
+          size === "md" && "rounded-full text-xs",
+          size === "lg" && "rounded-full text-sm",
           trustRing && "ring-2 ring-mint-400 ring-offset-1 ring-offset-surface",
         )}
       >
@@ -100,7 +100,7 @@ export function MemberAvatarStack({
         />
       ))}
       {extra > 0 ? (
-        <span className="-ml-2 inline-flex h-7 w-7 items-center justify-center rounded-lg border-2 border-surface bg-ink/80 text-[9px] font-bold text-white">
+        <span className="-ml-2 inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-surface bg-ink/80 text-[9px] font-bold text-white">
           +{extra}
         </span>
       ) : null}

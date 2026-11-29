@@ -27,8 +27,9 @@ const SLUG_LOGOS: Record<string, string> = {
   airtel_money: LOGO.airtel,
   orange_money_cd: LOGO.orange,
   m_pesa_ke: LOGO.mpesa,
-  lumicash: LOGO.mtn,
-  ecocash_bi: LOGO.airtel,
+  // Burundi : logos embarqués, comme `logoResForSlug` sur Android.
+  lumicash: "/operators/lumicash.svg",
+  ecocash_bi: "/operators/ecocash.svg",
 };
 
 /** Code MMO PawaPay (`MTN_MOMO_COD`, `AIRTEL_OUG`…) → logo. */

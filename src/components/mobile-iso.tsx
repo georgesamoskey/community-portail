@@ -2,8 +2,6 @@
 
 import Link from "next/link";
 import { cx } from "@/lib/cx";
-import { Badge, money, statusTone } from "@/lib/ui";
-import { displayCurrency } from "@/lib/mm-market";
 import { haptic } from "@/lib/native";
 
 /** Header gradient coins arrondis — ISO HomeHeader / ProfileSummary Android. */
@@ -36,66 +34,6 @@ export function SectionLabel({ children }: { children: React.ReactNode }) {
     <h2 className="px-0.5 text-xs font-bold uppercase tracking-wider text-ink-mute">
       {children}
     </h2>
-  );
-}
-
-export type ContributionLike = {
-  id: string;
-  title?: string;
-  name?: string;
-  status?: string;
-  currentAmount?: number;
-  collectedAmount?: number;
-  targetAmount?: number;
-  goalAmount?: number;
-  currency?: string;
-  country?: string;
-};
-
-/** Carte cagnotte — densite ModernContributionCard Android. */
-export function ContributionCard({
-  item,
-  href,
-}: {
-  item: ContributionLike;
-  href?: string;
-}) {
-  const label = item.title ?? item.name ?? item.id.slice(0, 8);
-  const current = Number(item.currentAmount ?? item.collectedAmount ?? 0);
-  const target = Number(item.targetAmount ?? item.goalAmount ?? 0);
-  const pct =
-    target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 0;
-  const to = href ?? `/app/contributions/${item.id}`;
-
-  return (
-    <Link
-      href={to}
-      onClick={() => haptic("selection")}
-      className="native-pressable block rounded-2xl border border-ink/[0.06] bg-surface p-4 shadow-soft transition hover:border-brand-200"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="truncate font-semibold text-ink">{label}</p>
-          <p className="mt-0.5 text-xs text-ink-mute">
-            {money(current, displayCurrency(item.currency, item.country))}
-            {target > 0
-              ? ` / ${money(target, displayCurrency(item.currency, item.country))}`
-              : ""}
-          </p>
-        </div>
-        {item.status ? (
-          <Badge tone={statusTone(item.status)}>{item.status}</Badge>
-        ) : null}
-      </div>
-      {target > 0 ? (
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-sunken">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-brand-500 to-mint-500 transition-all"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      ) : null}
-    </Link>
   );
 }
 
@@ -172,7 +110,7 @@ export function TabFab({
   onClick?: () => void;
 }) {
   const className =
-    "fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-3.5 text-sm font-bold text-white shadow-lift transition hover:bg-brand-600 md:bottom-8";
+    "fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex items-center gap-2 rounded-2xl bg-brand-500 px-4 py-3.5 text-sm font-bold text-white shadow-lift transition hover:bg-brand-600 md:bottom-8";
   const inner = (
     <>
       <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden>

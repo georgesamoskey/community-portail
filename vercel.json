@@ -45,103 +45,103 @@
   "rewrites": [
     {
       "source": "/realms/:path*",
-      "destination": "http://172.238.237.76:8099/realms/:path*"
+      "destination": "https://akibaone.duckdns.org/realms/:path*"
     },
     {
       "source": "/resources/:path*",
-      "destination": "http://172.238.237.76:8099/resources/:path*"
+      "destination": "https://akibaone.duckdns.org/resources/:path*"
     },
     {
       "source": "/socket.io",
-      "destination": "http://172.238.237.76:3000/socket.io"
+      "destination": "https://akibaone.duckdns.org/socket.io"
     },
     {
       "source": "/socket.io/:path*",
-      "destination": "http://172.238.237.76:3000/socket.io/:path*"
+      "destination": "https://akibaone.duckdns.org/socket.io/:path*"
     },
     {
       "source": "/uploads/:path*",
-      "destination": "http://172.238.237.76:3000/uploads/:path*"
+      "destination": "https://akibaone.duckdns.org/uploads/:path*"
     },
     {
       "source": "/admin",
-      "destination": "http://172.238.237.76:3001/admin"
+      "destination": "https://akibaone.duckdns.org/admin"
     },
     {
       "source": "/admin/:path*",
-      "destination": "http://172.238.237.76:3001/admin/:path*"
+      "destination": "https://akibaone.duckdns.org/admin/:path*"
     },
     {
       "source": "/api/auth/login",
-      "destination": "http://172.238.237.76:3000/api/auth/login"
+      "destination": "https://akibaone.duckdns.org/api/auth/login"
     },
     {
       "source": "/api/auth/register",
-      "destination": "http://172.238.237.76:3000/api/auth/register"
+      "destination": "https://akibaone.duckdns.org/api/auth/register"
     },
     {
       "source": "/api/auth/otp/:path*",
-      "destination": "http://172.238.237.76:3000/api/auth/otp/:path*"
+      "destination": "https://akibaone.duckdns.org/api/auth/otp/:path*"
     },
     {
       "source": "/api/auth/password/:path*",
-      "destination": "http://172.238.237.76:3000/api/auth/password/:path*"
+      "destination": "https://akibaone.duckdns.org/api/auth/password/:path*"
     },
     {
       "source": "/api/auth/ticket/:path*",
-      "destination": "http://172.238.237.76:3000/api/auth/ticket/:path*"
+      "destination": "https://akibaone.duckdns.org/api/auth/ticket/:path*"
     },
     {
       "source": "/api/mobile-money/:path*",
-      "destination": "http://172.238.237.76:3000/api/mobile-money/:path*"
+      "destination": "https://akibaone.duckdns.org/api/mobile-money/:path*"
     },
     {
       "source": "/api/health",
-      "destination": "http://172.238.237.76:3000/api/health"
+      "destination": "https://akibaone.duckdns.org/api/health"
     },
     {
       "source": "/api/docs",
-      "destination": "http://172.238.237.76:3000/api/docs"
+      "destination": "https://akibaone.duckdns.org/api/docs"
     },
     {
       "source": "/api/docs/:path*",
-      "destination": "http://172.238.237.76:3000/api/docs/:path*"
+      "destination": "https://akibaone.duckdns.org/api/docs/:path*"
     },
     {
       "source": "/api/users/:path*",
-      "destination": "http://172.238.237.76:3000/api/users/:path*"
+      "destination": "https://akibaone.duckdns.org/api/users/:path*"
     },
     {
       "source": "/api/tontines/:path*",
-      "destination": "http://172.238.237.76:3000/api/tontines/:path*"
+      "destination": "https://akibaone.duckdns.org/api/tontines/:path*"
     },
     {
       "source": "/api/contributions/:path*",
-      "destination": "http://172.238.237.76:3000/api/contributions/:path*"
+      "destination": "https://akibaone.duckdns.org/api/contributions/:path*"
     },
     {
       "source": "/api/cotisations/:path*",
-      "destination": "http://172.238.237.76:3000/api/cotisations/:path*"
+      "destination": "https://akibaone.duckdns.org/api/cotisations/:path*"
     },
     {
       "source": "/api/chat/:path*",
-      "destination": "http://172.238.237.76:3000/api/chat/:path*"
+      "destination": "https://akibaone.duckdns.org/api/chat/:path*"
     },
     {
       "source": "/api/notifications/:path*",
-      "destination": "http://172.238.237.76:3000/api/notifications/:path*"
+      "destination": "https://akibaone.duckdns.org/api/notifications/:path*"
     },
     {
       "source": "/api/invitations/:path*",
-      "destination": "http://172.238.237.76:3000/api/invitations/:path*"
+      "destination": "https://akibaone.duckdns.org/api/invitations/:path*"
     },
     {
       "source": "/api/engagement/:path*",
-      "destination": "http://172.238.237.76:3000/api/engagement/:path*"
+      "destination": "https://akibaone.duckdns.org/api/engagement/:path*"
     },
     {
       "source": "/api/payouts/:path*",
-      "destination": "http://172.238.237.76:3000/api/payouts/:path*"
+      "destination": "https://akibaone.duckdns.org/api/payouts/:path*"
     }
   ]
 }

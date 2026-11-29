@@ -1,6 +1,7 @@
 /** Cache IndexedDB messages + outbox texte/PJ + Cache API blobs + cursor sync. */
 
 import { bffApi } from "@/lib/bff";
+import { getOwner, isOwnedBy } from "@/lib/offline/owner-key";
 
 const DB_NAME = "community-chat-v3";
 const LEGACY_DB_NAME = "community-chat-v2";
@@ -183,6 +184,8 @@ export async function saveCachedMessages<T>(
 
 export type ChatOutboxItem = {
   clientMessageId: string;
+  /** Compte qui a écrit le message : envoyé uniquement sous ce compte. */
+  ownerId?: string;
   roomId: string;
   kind: "text" | "file";
   content: string;
@@ -200,7 +203,11 @@ export async function enqueueChatOutbox(item: ChatOutboxItem): Promise<void> {
     const db = await openDb();
     await new Promise<void>((resolve) => {
       const tx = db.transaction(OUTBOX, "readwrite");
-      tx.objectStore(OUTBOX).put({ ...item, kind: item.kind || "text" });
+      tx.objectStore(OUTBOX).put({
+        ...item,
+        kind: item.kind || "text",
+        ownerId: item.ownerId ?? getOwner() ?? undefined,
+      });
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
@@ -209,7 +216,14 @@ export async function enqueueChatOutbox(item: ChatOutboxItem): Promise<void> {
   }
 }
 
+/** File du compte courant. */
 export async function listChatOutbox(): Promise<ChatOutboxItem[]> {
+  const owner = getOwner();
+  const rows = await listAllChatOutbox();
+  return rows.filter((row) => isOwnedBy(row.ownerId, owner));
+}
+
+async function listAllChatOutbox(): Promise<ChatOutboxItem[]> {
   try {
     const db = await openDb();
     return await new Promise((resolve) => {
@@ -239,6 +253,28 @@ export async function removeChatOutbox(clientMessageId: string): Promise<void> {
   } catch {
     /* ignore */
   }
+}
+
+/** Attribue les messages sans propriétaire (file antérieure) à `ownerId`. */
+export async function stampChatOutbox(ownerId: string): Promise<void> {
+  for (const row of await listAllChatOutbox()) {
+    if (!row.ownerId) await enqueueChatOutbox({ ...row, ownerId });
+  }
+}
+
+/** Efface messages, curseurs et ancienne base (la file d'envoi est conservée). */
+export async function clearChatData(): Promise<void> {
+  if (typeof indexedDB === "undefined") return;
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([STORE, CURSORS], "readwrite");
+    tx.objectStore(STORE).clear();
+    tx.objectStore(CURSORS).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+  indexedDB.deleteDatabase(LEGACY_DB_NAME);
 }
 
 export async function bumpOutboxAttempt(clientMessageId: string): Promise<void> {

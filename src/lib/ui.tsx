@@ -287,7 +287,7 @@ export function SegmentedTabs<T extends string>({
   return (
     <div
       role="tablist"
-      className="sticky top-[4.5rem] z-20 flex gap-1 overflow-x-auto rounded-2xl border border-ink/[0.06] bg-surface/95 p-1 shadow-soft backdrop-blur-md"
+      className="sticky top-16 z-20 flex md:top-[4.5rem] gap-1 overflow-x-auto rounded-2xl border border-ink/[0.06] bg-surface/95 p-1 shadow-soft backdrop-blur-md"
     >
       {tabs.map((t) => {
         const active = value === t.id;

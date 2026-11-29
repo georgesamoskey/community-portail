@@ -8,6 +8,7 @@ import {
   removeChatOutbox,
   type ChatOutboxItem,
 } from "@/lib/chat-cache";
+import { ensureOwner } from "@/lib/offline/account";
 import type { ChatMessage } from "@/lib/portal-api";
 
 export const OUTBOX_CHANGED = "akiba:outbox-changed";
@@ -78,6 +79,7 @@ export async function flushChatOutbox(): Promise<FlushedChat[]> {
   running = true;
   const sent: FlushedChat[] = [];
   try {
+    if (!(await ensureOwner())) return sent;
     const pending = await listChatOutbox();
     for (const item of pending) {
       await pushItem(item, sent);

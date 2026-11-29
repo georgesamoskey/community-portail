@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { useSearchParams } from "next/navigation";
+import { IconGroup } from "@/components/mobile/material";
 import { useSession } from "next-auth/react";
 import { bffFetch, BffError } from "@/lib/bff-fetch";
 import { useBff } from "@/lib/use-bff";
@@ -37,7 +38,7 @@ import {
   mentionHandle,
   mentionQuery,
 } from "@/lib/chat-mentions";
-import { MemberAvatar, MemberAvatarStack } from "@/components/member-avatar";
+import { MemberAvatar } from "@/components/member-avatar";
 import {
   MemberTrustBadge,
   type TrustSignals,
@@ -97,6 +98,7 @@ function ChatInner() {
   const { t } = useI18n();
   const search = useSearchParams();
   const roomParam = search.get("room");
+  const sharedText = search.get("shared") ? (search.get("q") ?? "") : "";
   const { data: session } = useSession();
   const myName =
     session?.user?.name ?? session?.user?.preferred_username ?? "";
@@ -141,7 +143,8 @@ function ChatInner() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [history, setHistory] = useState<ChatMessage[]>([]);
   const [loadingMsg, setLoadingMsg] = useState(false);
-  const [draft, setDraft] = useState("");
+  // Texte reçu du partage système : prérempli, jamais envoyé d'office.
+  const [draft, setDraft] = useState(sharedText);
   const [sendError, setSendError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [mobileShowThread, setMobileShowThread] = useState(!!roomParam);
@@ -756,6 +759,13 @@ function ChatInner() {
       .slice(0, 6);
   }, [mentionQ, roomMembers, myId]);
 
+  // Mobile : une conversation ouverte occupe tout l'écran (route `chat_room`).
+  useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-chat-thread", mobileShowThread);
+    return () => root.removeAttribute("data-chat-thread");
+  }, [mobileShowThread]);
+
   const selectRoom = (id: string) => {
     setSelectedId(id);
     setMobileShowThread(true);
@@ -765,27 +775,61 @@ function ChatInner() {
 
   return (
     <div className="chat-shell flex h-[calc(100dvh-4.25rem)] flex-col overflow-hidden border-ink/[0.06] bg-surface max-md:h-[calc(100dvh-3.75rem-env(safe-area-inset-bottom))] md:h-[calc(100dvh-8.5rem)] md:rounded-2.5xl md:border md:shadow-chat">
+      {!mobileShowThread ? (
+        <div className="mobile-trust-gradient rounded-b-3xl px-5 py-[22px] text-white md:hidden">
+          <h1 className="text-lg font-bold">{t("m.messages_header_title")}</h1>
+          <p className="mt-1 text-xs text-white/85">
+            {rooms.length === 0
+              ? t("m.messages_header_zero")
+              : rooms.length === 1
+                ? t("m.messages_header_count_one")
+                : t("m.messages_header_count_other", { a: rooms.length })}
+          </p>
+          {wsStatus !== "connected" || outboxCount > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-bold">
+              {wsStatus !== "connected" ? (
+                <button
+                  type="button"
+                  onClick={reconnect}
+                  className="min-h-8 rounded-full bg-white/15 px-3"
+                >
+                  {wsStatus === "offline"
+                    ? t("chat.offline")
+                    : wsStatus === "reconnecting"
+                      ? t("chat.reconnecting")
+                      : wsStatus === "connecting"
+                        ? t("chat.connecting")
+                        : t("chat.retryWs")}
+                </button>
+              ) : null}
+              {outboxCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => void flushOutbox().then(() =>
+                    listChatOutbox().then((rows) => setOutboxCount(rows.length)),
+                  )}
+                  className="min-h-8 rounded-full bg-amber-100 px-3 text-amber-900"
+                >
+                  {t("chat.outboxPending", { n: outboxCount })}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <div
         className={cx(
-          "flex items-center justify-between gap-2 border-b border-ink/[0.06] px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5 md:px-5",
-          !mobileShowThread && "mobile-trust-gradient border-transparent text-white md:bg-none md:!text-ink",
-          mobileShowThread && "hidden md:flex",
+          "hidden items-center justify-between gap-2 border-b border-ink/[0.06] px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3.5 md:flex md:px-5",
         )}
       >
         <div>
           <h1
-            className={cx(
-              "font-display text-xl font-bold tracking-tight md:text-2xl",
-              mobileShowThread ? "text-ink" : "text-white md:text-ink",
-            )}
+            className="font-display text-2xl font-bold tracking-tight text-ink"
           >
             {t("chat.title")}
           </h1>
           <p
-            className={cx(
-              "mt-0.5 text-xs",
-              mobileShowThread ? "text-ink-mute" : "text-white/75 md:text-ink-mute",
-            )}
+            className="mt-0.5 text-xs text-ink-mute"
           >
             {t("chat.subtitle")}
             {(unread.data?.count ?? 0) > 0
@@ -855,7 +899,12 @@ function ChatInner() {
       </div>
 
       {(wsError || sendError) && (
-        <div className="flex items-center justify-between gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-sm text-amber-950">
+        <div
+          className={cx(
+            "items-center justify-between gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 text-sm text-amber-950",
+            sendError ? "flex" : "hidden md:flex",
+          )}
+        >
           <p className="min-w-0 flex-1 truncate">{sendError ?? wsError}</p>
           {wsError && !connected ? (
             <button
@@ -869,7 +918,7 @@ function ChatInner() {
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[300px_1fr]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[300px_1fr]">
         <aside
           className={cx(
             "min-h-0 flex-col border-ink/[0.06] bg-surface-sunken/40 lg:flex lg:border-r",
@@ -920,69 +969,65 @@ function ChatInner() {
                 </div>
               </div>
             ) : (
-              <ul>
+              <ul className="space-y-2.5 px-4 py-3 md:space-y-1 md:px-2">
                 {filteredRooms.map((r) => {
                   const active = selectedId === r.id;
                   const label = r.name ?? t("chat.roomFallback", { id: r.id.slice(0, 8) });
-                  const faces = (r.members ?? [])
-                    .slice(0, 4)
-                    .map((m) => ({
-                      name:
-                        m.fullName ||
-                        `${m.firstName ?? ""} ${m.lastName ?? ""}`.trim() ||
-                        "Membre",
-                      avatarUrl: m.avatar,
-                    }));
+                  const count = active ? 0 : (roomUnread[r.id] ?? 0);
                   return (
                     <li key={r.id}>
                       <button
                         type="button"
                         onClick={() => selectRoom(r.id)}
                         className={cx(
-                          "chat-list-row flex w-full items-center gap-3 px-3 py-2.5 text-left transition native-pressable",
-                          active ? "bg-brand-50" : "hover:bg-surface/80",
+                          "chat-room-card native-pressable flex w-full items-center gap-3 p-3.5 text-left",
+                          active && "lg:!bg-brand-50",
                         )}
                       >
-                        {faces.length >= 2 ? (
-                          <MemberAvatarStack members={faces} max={3} />
-                        ) : (
-                          <MemberAvatar name={label} avatarUrl={r.avatar} />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline justify-between gap-2">
-                            <p className="truncate text-[15px] font-semibold text-ink">
+                        <span className="relative shrink-0">
+                          <MemberAvatar
+                            name={label}
+                            avatarUrl={r.avatar}
+                            size="lg"
+                            className="!h-[52px] !w-[52px] [&>span]:!rounded-full"
+                          />
+                          {r.contributionId ? (
+                            <span className="absolute bottom-0 right-0 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-500 text-white">
+                              <IconGroup className="h-3 w-3" />
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="truncate text-base font-semibold text-ink">
                               {label}
-                            </p>
-                            <span
-                              className={cx(
-                                "shrink-0 text-[11px] font-medium",
-                                !active && (roomUnread[r.id] ?? 0) > 0
-                                  ? "text-mint-700"
-                                  : "text-ink-faint",
-                              )}
-                            >
+                            </span>
+                            <span className="shrink-0 text-[11px] font-medium text-ink-mute">
                               {chatListTime(
                                 r.lastMessageAt ?? r.updatedAt,
                                 t("chat.yesterday"),
                               )}
                             </span>
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-2">
-                            <p className="min-w-0 flex-1 truncate text-[13px] text-ink-mute">
+                          </span>
+                          <span className="mt-1 flex items-center gap-2">
+                            <span className="min-w-0 flex-1 truncate text-xs text-ink-mute">
                               {previews[r.id] ||
-                                (r.memberCount
-                                  ? t("chat.people", { n: r.memberCount })
-                                  : t("chat.groupConvo"))}
-                            </p>
-                            {!active && (roomUnread[r.id] ?? 0) > 0 ? (
-                              <span className="chat-unread-pill">
-                                {(roomUnread[r.id] ?? 0) > 99
-                                  ? "99+"
-                                  : roomUnread[r.id]}
+                                r.description?.trim() ||
+                                t("chat.groupConvo")}
+                            </span>
+                            {count > 0 ? (
+                              <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[11px] font-bold text-white">
+                                {count > 99 ? "99+" : count}
                               </span>
                             ) : null}
-                          </div>
-                        </div>
+                          </span>
+                          {r.memberCount ? (
+                            <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#0e9aa7]/[0.12] px-2 py-0.5 text-[11px] font-medium text-mint-600">
+                              <IconGroup className="h-3 w-3" />
+                              {t("chat.people", { n: r.memberCount })}
+                            </span>
+                          ) : null}
+                        </span>
                       </button>
                     </li>
                   );
@@ -998,7 +1043,7 @@ function ChatInner() {
             mobileShowThread ? "flex" : "hidden lg:flex",
           )}
         >
-          <header className="relative flex items-center gap-2 border-b border-ink/[0.06] bg-surface/95 px-2 py-2.5 backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
+          <header className="chat-topbar relative flex items-center gap-2 border-b border-ink/[0.06] bg-surface/95 px-2 py-2.5 backdrop-blur-md sm:gap-3 sm:px-4 sm:py-3">
             <button
               type="button"
               className="min-h-10 min-w-10 shrink-0 rounded-xl px-2 py-1 text-sm font-semibold text-ink-soft hover:bg-brand-50 lg:hidden"
@@ -1015,7 +1060,7 @@ function ChatInner() {
                   online={onlineInRoom.length > 0}
                   trustRing={(pulse.data?.circleStreakDays ?? 0) > 0}
                 />
-                <div className="min-w-0 flex-1">
+                <div className="chat-topbar-info min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <p className="truncate font-display text-base font-bold tracking-tight text-ink sm:text-lg">
                       {selected?.name ?? t("chat.roomFallback", { id: selectedId?.slice(0, 8) ?? "" })}
@@ -1213,7 +1258,7 @@ function ChatInner() {
                 !prev || chatDayKey(prev.createdAt) !== chatDayKey(m.createdAt);
               const day = showDay ? (
                 <div key={`${m.id}-day`} className="my-3 flex justify-center">
-                  <span className="rounded-lg bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-ink-soft shadow-soft">
+                  <span className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-soft shadow-soft">
                     {chatDayLabel(m.createdAt, t)}
                   </span>
                 </div>

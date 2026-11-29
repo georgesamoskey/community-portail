@@ -38,8 +38,8 @@ export const viewport: Viewport = {
   // iOS / Android : le clavier virtuel redimensionne le layout (composer visible)
   interactiveWidget: "resizes-content",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#337AB7" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b1a2b" },
+    { media: "(prefers-color-scheme: light)", color: "#3C4A99" },
+    { media: "(prefers-color-scheme: dark)", color: "#0A1628" },
   ],
   colorScheme: "light dark",
 };
@@ -87,7 +87,7 @@ export const metadata: Metadata = {
   },
   other: {
     "mobile-web-app-capable": "yes",
-    "msapplication-TileColor": "#337AB7",
+    "msapplication-TileColor": "#3C4A99",
     "msapplication-config": "/browserconfig.xml",
   },
   icons: {

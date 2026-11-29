@@ -15,8 +15,8 @@
     "browser"
   ],
   "orientation": "portrait-primary",
-  "background_color": "#337AB7",
-  "theme_color": "#337AB7",
+  "background_color": "#3C4A99",
+  "theme_color": "#3C4A99",
   "categories": ["finance", "social", "productivity", "business"],
   "prefer_related_applications": false,
   "related_applications": [],
@@ -197,7 +197,7 @@
   "protocol_handlers": [
     {
       "protocol": "web+akiba",
-      "url": "/auth/bridge?uri=%s"
+      "url": "/open?uri=%s"
     }
   ]
 }

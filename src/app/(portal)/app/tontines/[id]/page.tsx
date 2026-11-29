@@ -22,6 +22,14 @@ import {
 } from "@/lib/ui";
 import { markChecklist } from "@/lib/retention";
 import { useI18n } from "@/lib/i18n/context";
+import { memberUserId, tontinePermissions } from "@/lib/tontine";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
+import { TontinePayScreen } from "@/components/mobile/tontine-pay-screen";
+import {
+  InvitationBanner,
+  TontineBadge,
+  TontineHeaderCard,
+} from "@/components/mobile/tontine";
 import { LocalDataHint } from "@/components/offline-ui";
 import { MemberAvatar } from "@/components/member-avatar";
 import { MemberTrustBadge } from "@/components/member-trust-badge";
@@ -61,6 +69,8 @@ type Round = {
   index?: number;
   status?: string;
   beneficiaryUserId?: string;
+  collectedAmount?: number | string;
+  expectedAmount?: number | string;
 };
 
 type TontineDetail = {
@@ -79,12 +89,12 @@ type TontineDetail = {
   inviteCode?: string;
   joinCode?: string;
   invitationCode?: string | null;
+  creatorId?: string;
+  currentRoundIndex?: number | null;
   chatRoomId?: string | null;
   memberships?: Member[];
   members?: Member[];
   rounds?: Round[];
-  myRole?: string;
-  currentUserMembership?: Member;
   seatOrder?: string[];
   order?: string[];
 };
@@ -130,11 +140,6 @@ export default function TontineDetailPage() {
   const detail = useBff<TontineDetail>(id ? `/tontines/${id}` : null);
   const payMarket = useMarketCountry(detail.data?.country);
   const rounds = useBff<unknown>(id ? `/tontines/${id}/rounds` : null);
-  const providers = useBff<unknown>(
-    canPay && payMarket.country
-      ? providersPath(payMarket.country, "collection")
-      : null,
-  );
   const disburseProviders = useBff<unknown>(
     canPay && payMarket.country
       ? providersPath(payMarket.country, "disbursement")
@@ -189,14 +194,6 @@ export default function TontineDetailPage() {
     return normalizeList<Round>(rounds.data, ["items", "rounds", "data"]);
   }, [ton, rounds.data]);
 
-  const providerList = useMemo(
-    () =>
-      normalizeList<MmProvider>(
-        providers.data,
-        ["items", "providers", "data"],
-      ),
-    [providers.data],
-  );
   const disburseProviderList = useMemo(
     () =>
       normalizeList<MmProvider>(
@@ -212,10 +209,8 @@ export default function TontineDetailPage() {
   const [searchHits, setSearchHits] = useState<
     Array<{ id?: string; firstName?: string; lastName?: string; email?: string }>
   >([]);
-  const [payRound, setPayRound] = useState<number | null>(null);
+  const [paying, setPaying] = useState(false);
   const [payerUserId, setPayerUserId] = useState("");
-  const [provider, setProvider] = useState("");
-  const [payerPhone, setPayerPhone] = useState("");
   const [disburseRound, setDisburseRound] = useState<number | null>(null);
   const [disburseAscaLoanId, setDisburseAscaLoanId] = useState<string | null>(
     null,
@@ -231,7 +226,8 @@ export default function TontineDetailPage() {
   const [roundIndexView, setRoundIndexView] = useState<number | null>(null);
   const [roundPayments, setRoundPayments] = useState<unknown[]>([]);
   const [roundPayouts, setRoundPayouts] = useState<unknown[]>([]);
-  const [feePreview, setFeePreview] = useState<unknown>(null);
+  const [loanAmount, setLoanAmount] = useState("");
+  const [loanPurpose, setLoanPurpose] = useState("");
   const [tab, setTab] = useState<"overview" | "rounds" | "people" | "setup">("rounds");
   const [ascaDepositAmount, setAscaDepositAmount] = useState("");
   const [ascaDepositMode, setAscaDepositMode] = useState<"cash" | "mm">("cash");
@@ -252,14 +248,6 @@ export default function TontineDetailPage() {
   }, []);
 
   useEffect(() => {
-    const keys = providerList.map(providerOptionKey).filter(Boolean);
-    if (keys.length && !keys.includes(provider)) setProvider(keys[0]);
-    if (keys.length && !keys.includes(ascaDepositProvider)) {
-      setAscaDepositProvider(keys[0]);
-    }
-  }, [providerList, provider, ascaDepositProvider]);
-
-  useEffect(() => {
     const keys = disburseProviderList.map(providerOptionKey).filter(Boolean);
     if (keys.length && !keys.includes(disburseProvider)) {
       setDisburseProvider(keys[0]);
@@ -268,7 +256,6 @@ export default function TontineDetailPage() {
 
   useEffect(() => {
     if (!dial) return;
-    setPayerPhone((value) => retargetPhone(value, dial));
     setDisbursePhone((value) => retargetPhone(value, dial));
     setAscaDepositPhone((value) => retargetPhone(value, dial));
   }, [dial]);
@@ -277,27 +264,15 @@ export default function TontineDetailPage() {
     markChecklist("opened_tontine");
   }, []);
 
-  useEffect(() => {
-    if (!openPayOnLaunch || payRound != null) return;
-    const list = normalizeList<Round>(rounds.data, ["items", "rounds", "data"]);
-    const open = list.find((r) => String(r.status).toLowerCase() === "open");
-    const idx =
-      open?.index ??
-      ton?.rounds?.find((r) => String(r.status).toLowerCase() === "open")?.index ??
-      list[0]?.index ??
-      ton?.rounds?.[0]?.index ??
-      1;
-    if (idx != null) {
-      setPayRound(Number(idx));
-      setTab("rounds");
-    }
-  }, [openPayOnLaunch, payRound, rounds.data, ton?.rounds]);
+  const openRound =
+    roundList.find((r) => String(r.status).toLowerCase() === "open") ?? null;
+  const userId = session?.user?.id ?? "";
+  const perms = tontinePermissions(ton ?? {}, members, openRound, userId);
 
+  // `?openPay=1` (notification, lien) ouvre le paiement du tour en cours.
   useEffect(() => {
-    if (payRound != null || disburseRound != null || roundIndexView != null) {
-      setTab("rounds");
-    }
-  }, [payRound, disburseRound, roundIndexView]);
+    if (openPayOnLaunch && perms.canPay) setPaying(true);
+  }, [openPayOnLaunch, perms.canPay]);
 
   const reload = () => {
     void detail.refresh();
@@ -376,20 +351,6 @@ export default function TontineDetailPage() {
       return data;
     }, { success: t("tontines.payoutsTitle", { n: index }) });
 
-  const loadFeePreview = () => {
-    if (payRound == null || !payerUserId) return;
-    void action.run(async () => {
-      const q = new URLSearchParams({ payerUserId });
-      const data = await import("@/lib/bff-fetch").then(({ bffFetch }) =>
-        bffFetch(
-          `/tontines/${id}/rounds/${payRound}/contributions/fee-preview?${q}`,
-        ),
-      );
-      setFeePreview(data);
-      return data;
-    }, { success: t("tontines.feePreview") });
-  };
-
   const moveInList = (
     list: string[],
     index: number,
@@ -451,29 +412,6 @@ export default function TontineDetailPage() {
       `/tontines/${id}/cancel`,
       { method: "POST" },
       { success: t("tontines.okCancelled"), onDone: reload },
-    );
-  };
-
-  const payMm = () => {
-    if (payRound == null) return;
-    void action.mutate(
-      `/tontines/${id}/rounds/${payRound}/contributions/mobile-money`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          payerUserId,
-          provider: railSlug(provider),
-          payerPhone,
-        }),
-      },
-      {
-        success: t("tontines.okMm"),
-        onDone: () => {
-          markChecklist("paid_or_cotised");
-          setPayRound(null);
-          reload();
-        },
-      },
     );
   };
 
@@ -550,33 +488,67 @@ export default function TontineDetailPage() {
 
   if (!id) return <Alert tone="rose">{t("pots.missingId")}</Alert>;
 
+  if (paying && ton && openRound?.index != null) {
+    return (
+      <TontinePayScreen
+        tontineId={id}
+        round={openRound.index}
+        amount={Number(ton.contributionAmount ?? 0)}
+        currency={displayCurrency(ton.currency, ton.country)}
+        country={payMarket.country || ton.country || ""}
+        onClose={(sent) => {
+          setPaying(false);
+          window.history.replaceState(null, "", window.location.pathname);
+          if (sent) reload();
+        }}
+      />
+    );
+  }
+
+  const requestLoan = () =>
+    void action.mutate(
+      `/tontines/${id}/asca/loans`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          principal: Number(loanAmount),
+          purpose: loanPurpose.trim() || undefined,
+        }),
+      },
+      {
+        success: t("m.asca_loan_status_requested"),
+        onDone: () => {
+          setLoanAmount("");
+          setLoanPurpose("");
+          void asca.refresh();
+        },
+      },
+    );
+
+  const defaultLoan = (loanId: string) => {
+    if (!confirm(`${t("m.asca_mark_default")} ?`)) return;
+    void action.mutate(
+      `/tontines/${id}/asca/loans/${loanId}/default`,
+      { method: "POST" },
+      {
+        success: t("m.asca_loan_status_defaulted"),
+        onDone: () => void asca.refresh(),
+      },
+    );
+  };
+
   return (
     <div className="space-y-6">
       <LocalDataHint show={detail.fromCache || rounds.fromCache} />
-      <PageHeader
-        title={ton?.title ?? ton?.name ?? t("tontines.detailFallback")}
-        description={ton?.description ?? t("tontines.detailDesc")}
+      <TopAppBar
+        title={t("m.tontine_detail_title_fallback")}
+        back="/app/tontines"
         actions={
-          <>
-            <Link
-              href="/app/tontines"
-              className="rounded-xl border border-brand-200 bg-surface px-3.5 py-2 text-sm font-semibold text-brand-800"
-            >
-              {t("common.list")}
-            </Link>
-            {ton?.chatRoomId ? (
-              <Link
-                href={`/app/chat?room=${ton.chatRoomId}`}
-                onClick={() => markChecklist("joined_chat")}
-                className="rounded-xl bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white"
-              >
-                {t("common.discuss")}
-              </Link>
-            ) : null}
-            <Btn variant="secondary" onClick={reload}>
-              {t("common.refresh")}
-            </Btn>
-          </>
+          <button type="button" onClick={reload} aria-label={t("common.refresh")} className="inline-flex h-12 w-12 items-center justify-center">
+            <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+            </svg>
+          </button>
         }
       />
 
@@ -590,29 +562,40 @@ export default function TontineDetailPage() {
 
       {ton && (
         <>
-          <div className="flex flex-wrap gap-2">
-            {ton.status ? (
-              <Badge tone={statusTone(ton.status)}>{ton.status}</Badge>
+          {perms.isInvited ? (
+            <InvitationBanner busy={action.busy} onAccept={accept} onDecline={leave} />
+          ) : null}
+          <TontineHeaderCard
+            tontine={ton}
+            acceptedCount={perms.acceptedCount}
+            showCode={perms.canInvite}
+          />
+          <div className="flex gap-2">
+            {perms.canOpenChat ? (
+              <Link
+                href={`/app/chat?room=${ton.chatRoomId}`}
+                onClick={() => markChecklist("joined_chat")}
+                className="flex min-h-12 flex-1 items-center justify-center rounded-full bg-[var(--secondary-container)] text-sm font-semibold text-[color:var(--on-secondary-container)]"
+              >
+                {t("m.social_action_discuss")}
+              </Link>
             ) : null}
-            {ton.type ? (
-              <Badge tone="info">{ton.type.toUpperCase()}</Badge>
+            {perms.canPay ? (
+              <button
+                type="button"
+                onClick={() => setPaying(true)}
+                className="min-h-12 flex-1 rounded-full bg-brand-500 text-sm font-semibold text-white"
+              >
+                {t("m.tontine_action_pay_short")}
+              </button>
             ) : null}
-            <Badge>
-              {money(ton.contributionAmount, displayCurrency(ton.currency, ton.country))} / tour
-            </Badge>
-            {ton.frequency ? <Badge tone="info">{ton.frequency}</Badge> : null}
-            {ton.seats != null ? <Badge>{ton.seats} places</Badge> : null}
-            {(ton.invitationCode || ton.inviteCode || ton.joinCode) && (
-              <Badge tone="info">
-                {t("common.code")} : {ton.invitationCode ?? ton.inviteCode ?? ton.joinCode}
-              </Badge>
-            )}
           </div>
+
           {(() => {
             const code = ton.invitationCode ?? ton.inviteCode ?? ton.joinCode ?? "";
             const open =
               !ton.status || ton.status === "recruiting" || ton.status === "draft";
-            if (!code || !open || seatsFull) return null;
+            if (!code || !open || !perms.canInvite) return null;
             const inviteUrl = portalOrigin ? `${portalOrigin}/invite/${code}` : null;
             const title = ton.title ?? ton.name ?? t("invite.circle");
             return (
@@ -802,8 +785,7 @@ export default function TontineDetailPage() {
                 </Btn>
               </div>
 
-              {(ton.myRole === "admin" ||
-                ton.currentUserMembership?.role === "admin") &&
+              {perms.isAdmin &&
                 asca.data?.settings?.allowWelfare !== false && (
                   <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-ink/[0.06] pt-4">
                     <p className="w-full text-xs font-semibold text-ink">
@@ -866,8 +848,7 @@ export default function TontineDetailPage() {
                   </div>
                 )}
 
-              {(ton.myRole === "admin" ||
-                ton.currentUserMembership?.role === "admin") && (
+              {perms.isAdmin && (
                 <div className="mt-4 space-y-3 border-t border-ink/[0.06] pt-4">
                   <label className="flex items-center gap-2 text-xs text-ink-mute">
                     <input
@@ -974,8 +955,7 @@ export default function TontineDetailPage() {
                   </Btn>
                 </div>
               )}
-              {(ton.myRole === "admin" ||
-                ton.currentUserMembership?.role === "admin") &&
+              {perms.isAdmin &&
                 (asca.data?.loans ?? []).some(
                   (l) => (l.status ?? "").toLowerCase() === "requested",
                 ) && (
@@ -1040,6 +1020,31 @@ export default function TontineDetailPage() {
                       ))}
                   </div>
                 )}
+              {ton.status === "active" && perms.isMember && !perms.isInvited ? (
+                <div className="mt-4 space-y-2 border-t border-ink/[0.06] pt-4">
+                  <p className="text-sm font-semibold text-ink">
+                    {t("m.asca_loan_request_title")}
+                  </p>
+                  <input className="m-input" inputMode="numeric" aria-label={t("m.asca_amount_label", { a: displayCurrency(asca.data?.currency ?? ton.currency, ton.country) })} placeholder={t("m.asca_amount_label", { a: displayCurrency(asca.data?.currency ?? ton.currency, ton.country) })} value={loanAmount} onChange={(e) => setLoanAmount(e.target.value.replace(/\D/g, ""))} />
+                  <input className="m-input" aria-label={t("pots.reason")} placeholder={t("pots.reason")} value={loanPurpose} onChange={(e) => setLoanPurpose(e.target.value)} />
+                  <Btn disabled={action.busy || !(Number(loanAmount) > 0)} onClick={requestLoan}>
+                    {t("m.asca_request_loan")}
+                  </Btn>
+                </div>
+              ) : null}
+              {perms.isAdmin &&
+                (asca.data?.loans ?? [])
+                  .filter((l) => ["approved", "disbursed", "repaying"].includes((l.status ?? "").toLowerCase()))
+                  .map((loan) => (
+                    <div key={`default-${loan.id}`} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span>
+                        {labelForUserId(loan.borrowerUserId)} · {money(loan.amountOwed ?? loan.principal, displayCurrency(asca.data?.currency ?? ton.currency, ton.country))} · {t(`m.asca_loan_status_${(loan.status ?? "").toLowerCase()}`)}
+                      </span>
+                      <Btn variant="danger" className="text-xs" disabled={action.busy || !loan.id} onClick={() => defaultLoan(loan.id!)}>
+                        {t("m.asca_mark_default")}
+                      </Btn>
+                    </div>
+                  ))}
               {(asca.data?.loans ?? []).some((l) => {
                   const st = (l.status ?? "").toLowerCase();
                   return st === "disbursed" || st === "repaying";
@@ -1059,7 +1064,7 @@ export default function TontineDetailPage() {
                           className="flex flex-wrap items-center gap-2 text-sm"
                         >
                           <span>
-                            {loan.borrowerUserId?.slice(0, 8)}… · dû{" "}
+                            {labelForUserId(loan.borrowerUserId)} · dû{" "}
                             {money(
                               loan.amountOwed ?? loan.principal,
                               displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
@@ -1108,8 +1113,7 @@ export default function TontineDetailPage() {
                       ))}
                   </div>
                 )}
-              {(ton.myRole === "admin" ||
-                ton.currentUserMembership?.role === "admin") &&
+              {perms.isAdmin &&
                 (asca.data?.loans ?? []).some(
                   (l) =>
                     (l.status ?? "").toLowerCase() === "approved" && !l.payoutId,
@@ -1179,24 +1183,6 @@ export default function TontineDetailPage() {
             </Panel>
           )}
 
-          {ton.chatRoomId ? (
-            <a
-              href={`/app/chat?room=${ton.chatRoomId}`}
-              onClick={() => {
-                markChecklist("joined_chat");
-                markChecklist("opened_tontine");
-              }}
-              className="flex items-center justify-between gap-3 rounded-2xl border border-brand-200/70 bg-gradient-to-r from-brand-50 to-mint-50 px-4 py-3 text-sm shadow-soft transition hover:shadow-lift"
-            >
-              <span>
-                <span className="font-bold text-ink">{t("tontines.chatBanner")}</span>
-                <span className="mt-0.5 block text-ink-mute">
-                  {t("tontines.chatBannerSub")}
-                </span>
-              </span>
-              <span className="font-bold text-brand-600">{t("common.open")} →</span>
-            </a>
-          ) : null}
 
           <SegmentedTabs
             value={tab}
@@ -1213,18 +1199,26 @@ export default function TontineDetailPage() {
             <div className="space-y-4">
           <Panel title={t("tontines.tabActions")}>
             <div className="flex flex-wrap gap-2">
-              <Btn variant="secondary" onClick={accept} disabled={action.busy}>
-                {t("tontines.acceptInvite")}
-              </Btn>
-              <Btn onClick={start} disabled={action.busy || !rosterReady}>
-                {t("tontines.startCycle")}
-              </Btn>
-              <Btn variant="danger" onClick={cancel} disabled={action.busy}>
-                {t("common.cancel")}
-              </Btn>
-              <Btn variant="ghost" onClick={leave} disabled={action.busy}>
-                {t("tontines.leave")}
-              </Btn>
+              {perms.isInvited ? (
+                <Btn variant="secondary" onClick={accept} disabled={action.busy}>
+                  {t("m.tontine_detail_accept_invitation")}
+                </Btn>
+              ) : null}
+              {perms.canStart ? (
+                <Btn onClick={start} disabled={action.busy || !rosterReady}>
+                  {t("m.tontine_more_start")}
+                </Btn>
+              ) : null}
+              {perms.canCancel ? (
+                <Btn variant="danger" onClick={cancel} disabled={action.busy}>
+                  {t("m.tontine_more_cancel")}
+                </Btn>
+              ) : null}
+              {perms.canLeave ? (
+                <Btn variant="ghost" onClick={leave} disabled={action.busy}>
+                  {t("m.tontine_more_leave")}
+                </Btn>
+              ) : null}
             </div>
           </Panel>
             </div>
@@ -1276,9 +1270,9 @@ export default function TontineDetailPage() {
                               />
                             ) : null}
                           </div>
-                          <p className="text-xs text-brand-600">
-                            {m.role ?? "member"}
-                            {m.status ? ` · ${m.status}` : ""}
+                          <p className="text-xs text-ink-mute">
+                            {m.role === "admin" ? "Admin · " : ""}
+                            <TontineBadge kind="member" value={m.status} />
                           </p>
                           </div>
                         </div>
@@ -1451,60 +1445,49 @@ export default function TontineDetailPage() {
                             </p>
                             <p className="text-xs text-brand-600">
                               {r.beneficiaryUserId
-                                ? `${t("tontines.beneficiary")} ${r.beneficiaryUserId.slice(0, 8)}…`
+                                ? `${t("tontines.beneficiary")} ${labelForUserId(r.beneficiaryUserId)}`
                                 : "—"}
                             </p>
                           </div>
-                          {r.status ? (
-                            <Badge tone={statusTone(r.status)}>{r.status}</Badge>
-                          ) : null}
+                          <TontineBadge kind="round" value={r.status} />
                         </div>
+                        {perms.canManageRound && String(r.status).toLowerCase() === "open" ? (
+                          <div className="mt-2">
+                            <p className="text-xs text-ink-mute">{t("m.tontine_cash_attest_hint")}</p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {members
+                                .filter((m) => memberUserId(m) && ["accepted", "active"].includes((m.status ?? "").toLowerCase()))
+                                .map((m) => {
+                                  const uid = memberUserId(m);
+                                  const name = labelForUserId(uid);
+                                  return (
+                                    <Btn key={uid} variant="secondary" className="text-xs" disabled={action.busy} onClick={() => { if (confirm(t("m.tontine_attest_cash_dialog_message_named", { a: name }))) attest(index, uid); }}>
+                                      {t("m.tontine_attest_cash_chip_named", { a: name })}
+                                    </Btn>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        ) : null}
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                          <Btn
-                            variant="secondary"
-                            className="text-xs"
-                            onClick={() => {
-                              setPayRound(index);
-                              if (!payerUserId && members[0]) {
-                                setPayerUserId(
-                                  members[0].userId ??
-                                    members[0].user?.id ??
-                                    "",
-                                );
-                              }
-                            }}
-                          >
-                            {t("tontines.payMm")}
-                          </Btn>
-                          {payerUserId ? (
-                            <Btn
-                              variant="secondary"
-                              className="text-xs"
-                              onClick={() => attest(index, payerUserId)}
-                            >
-                              {t("tontines.attestCash")}
+                          {perms.canPay && String(r.status).toLowerCase() === "open" ? (
+                            <Btn className="text-xs" onClick={() => setPaying(true)}>
+                              {t("m.tontine_action_pay_short")}
                             </Btn>
                           ) : null}
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() => loadRoundPayments(index)}
-                          >
+                          <Btn variant="ghost" className="text-xs" onClick={() => loadRoundPayments(index)}>
                             {t("tontines.payouts")}
                           </Btn>
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() => completeRound(index)}
-                          >
-                            {t("tontines.closeRound")}
-                          </Btn>
-                          <Btn
-                            className="text-xs"
-                            onClick={() => setDisburseRound(index)}
-                          >
-                            {t("tontines.disburse")}
-                          </Btn>
+                          {perms.canManageRound && String(r.status).toLowerCase() === "open" ? (
+                            <Btn variant="ghost" className="text-xs" onClick={() => { if (confirm(`${t("m.tontine_more_complete_round")} ?`)) completeRound(index); }}>
+                              {t("m.tontine_more_complete_round")}
+                            </Btn>
+                          ) : null}
+                          {perms.isAdmin && Number(r.collectedAmount ?? 0) > 0 ? (
+                            <Btn variant="secondary" className="text-xs" onClick={() => setDisburseRound(index)}>
+                              {t("tontines.disburse")}
+                            </Btn>
+                          ) : null}
                         </div>
                       </li>
                     );
@@ -1513,65 +1496,8 @@ export default function TontineDetailPage() {
               )}
             </Panel>
 
-          {payRound != null && (
-            <Panel title={t("tontines.mmPayTitle", { n: payRound })}>
-              {!canPay ? (
-                <Alert>
-                  {t("tontines.needPayments")}
-                </Alert>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label={t("tontines.payer")}>
-                    <input
-                      className={inputClass}
-                      value={payerUserId}
-                      onChange={(e) => setPayerUserId(e.target.value)}
-                    />
-                  </Field>
-                  <MmPayFields
-                    country={payMarket.country}
-                    capability="collection"
-                    provider={provider}
-                    onProvider={setProvider}
-                    phone={payerPhone}
-                    onPhone={setPayerPhone}
-                  />
-                </div>
-              )}
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Btn
-                  variant="secondary"
-                  disabled={!payerUserId || payRound == null}
-                  onClick={loadFeePreview}
-                >
-                  {t("tontines.feePreview")}
-                </Btn>
-                <Btn
-                  disabled={
-                    action.busy ||
-                    !canPay ||
-                    !payerUserId ||
-                    !provider ||
-                    !payerPhone
-                  }
-                  onClick={payMm}
-                >
-                  {t("tontines.initPay")}
-                </Btn>
-                <Btn variant="ghost" onClick={() => setPayRound(null)}>
-                  {t("common.close")}
-                </Btn>
-              </div>
-              {feePreview != null && (
-                <pre className="mt-3 max-h-40 overflow-auto rounded-xl bg-brand-50 p-3 text-xs">
-                  {JSON.stringify(feePreview, null, 2)}
-                </pre>
-              )}
-            </Panel>
-          )}
-
           {roundIndexView != null && (
-            <Panel title={`{t("tontines.payouts")} — tour #${roundIndexView}`}>
+            <Panel title={`${t("tontines.payouts")} — ${t("m.tontine_detail_round_index", { a: roundIndexView })}`}>
               {roundPayments.length === 0 ? (
                 <EmptyState>{t("tontines.noPayouts")}</EmptyState>
               ) : (
@@ -1581,7 +1507,7 @@ export default function TontineDetailPage() {
                     return (
                       <li key={String(row.id ?? i)} className="py-2 text-sm">
                         <span className="font-medium text-ink">
-                          {String(row.payerUserId ?? row.userId ?? "—")}
+                          {labelForUserId(String(row.payerUserId ?? row.userId ?? ""))}
                         </span>
                         <span className="text-ink-mute">
                           {" "}
@@ -1594,14 +1520,17 @@ export default function TontineDetailPage() {
                 </ul>
               )}
               {roundPayouts.length > 0 && (
-                <div className="mt-4 border-t border-ink/[0.06] pt-3">
-                  <p className="mb-2 text-xs font-bold uppercase text-ink-mute">
-                    {t("tontines.payouts")}
-                  </p>
-                  <pre className="max-h-40 overflow-auto rounded-xl bg-mint-50 p-2 text-xs">
-                    {JSON.stringify(roundPayouts, null, 2)}
-                  </pre>
-                </div>
+                <ul className="mt-4 space-y-1 border-t border-ink/[0.06] pt-3 text-sm">
+                  {roundPayouts.map((p, i) => {
+                    const row = p as { id?: string; status?: string; grossAmount?: number; netAmount?: number };
+                    return (
+                      <li key={row.id ?? i} className="flex justify-between gap-3">
+                        <span className="text-ink">{money(row.netAmount ?? row.grossAmount, displayCurrency(ton.currency, ton.country))}</span>
+                        <span className="text-ink-mute">{row.status ? t("m.tontine_payout_status", { a: t(`m.tontine_payout_status_${row.status.toLowerCase()}`) }) : ""}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
               <Btn
                 variant="ghost"

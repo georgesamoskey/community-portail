@@ -12,12 +12,14 @@ import {
 } from "react";
 import { flushChatOutbox } from "@/lib/flush-chat-outbox";
 import {
+  discardPending,
   enqueueCotisation,
   flushPendingSync,
   getPendingCount,
   isOnline,
   listPendingActions,
   prepareForOffline,
+  retryPending,
   startOfflineSyncRuntime,
   subscribeOfflineSync,
 } from "@/lib/offline/sync-manager";
@@ -37,6 +39,8 @@ type OfflineContextValue = {
   ) => Promise<string>;
   flush: () => Promise<void>;
   prepare: () => Promise<void>;
+  retry: (id: string) => Promise<void>;
+  discard: (id: string) => Promise<void>;
 };
 
 const OfflineContext = createContext<OfflineContextValue | null>(null);
@@ -63,7 +67,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     flushing.current = true;
     setSyncing(true);
     try {
-      await flushPendingSync({ includeFailed: true });
+      await flushPendingSync();
       await flushChatOutbox();
       await refresh();
     } finally {
@@ -126,6 +130,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       enqueueCotisation,
       flush,
       prepare,
+      retry: retryPending,
+      discard: discardPending,
     }),
     [online, pendingCount, pending, syncing, flush, prepare],
   );

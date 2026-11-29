@@ -205,7 +205,10 @@ export function ClipboardInviteWatcher() {
 
 /** Indicateur réseau 2g/3g/4g + data saver. */
 export function NetworkQualityChip() {
-  const [meta, setMeta] = useState(connectionMeta());
+  // Inconnu au rendu serveur : lire la connexion après le montage.
+  const [meta, setMeta] = useState<ReturnType<typeof connectionMeta> | null>(
+    null,
+  );
   useEffect(() => {
     const c = (
       navigator as Navigator & {
@@ -213,10 +216,11 @@ export function NetworkQualityChip() {
       }
     ).connection;
     const upd = () => setMeta(connectionMeta());
+    upd();
     c?.addEventListener?.("change", upd);
     return () => c?.removeEventListener?.("change", upd);
   }, []);
-  if (meta.type === "unknown" || meta.type === "4g") return null;
+  if (!meta || meta.type === "unknown" || meta.type === "4g") return null;
   return (
     <span
       className={cx(

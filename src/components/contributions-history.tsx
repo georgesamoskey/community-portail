@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useBff } from "@/lib/use-bff";
 import { normalizeList } from "@/lib/portal-api";
 import { useI18n } from "@/lib/i18n/context";
-import { Badge, EmptyState, money, Panel, statusTone } from "@/lib/ui";
+import { EmptyState, money, Panel } from "@/lib/ui";
+import { StatusChip } from "@/components/mobile/material";
 import { displayCurrency } from "@/lib/mm-market";
 import { LocalDataHint } from "@/components/offline-ui";
 
@@ -18,6 +19,8 @@ type Row = {
   contributionId?: string;
   currency?: string;
   country?: string;
+  date?: string;
+  contribution?: { title?: string; currency?: string };
 };
 
 /** Liste « mes cotisations » — partagée Historique + onglet cagnottes. */
@@ -64,23 +67,28 @@ export function ContributionsHistory() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-ink">
                       {row.title ||
+                        row.contribution?.title ||
                         t("pots.cotisationFallback", {
                           id: (row.id ?? "").slice(0, 8),
                         })}
                     </p>
                     <p className="text-xs text-ink-mute">
-                      {row.createdAt
-                        ? new Date(row.createdAt).toLocaleString()
+                      {row.date || row.createdAt
+                        ? new Date(row.date ?? row.createdAt!).toLocaleString()
                         : "—"}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="text-sm font-bold text-ink">
-                      {money(amount, displayCurrency(row.currency, row.country))}
+                      {money(
+                        amount,
+                        displayCurrency(
+                          row.contribution?.currency ?? row.currency,
+                          row.country,
+                        ),
+                      )}
                     </span>
-                    {row.status ? (
-                      <Badge tone={statusTone(row.status)}>{row.status}</Badge>
-                    ) : null}
+                    {row.status ? <StatusChip status={row.status} /> : null}
                   </div>
                 </Link>
               </li>

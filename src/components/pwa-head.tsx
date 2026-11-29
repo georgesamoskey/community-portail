@@ -88,7 +88,7 @@ export function PwaHeadLinks() {
         rel="apple-touch-icon-precomposed"
         href="/icons/apple-touch-icon.png"
       />
-      <link rel="mask-icon" href="/icons/icon-512.png" color="#337AB7" />
+      <link rel="mask-icon" href="/icons/icon-512.png" color="#3C4A99" />
       <meta name="apple-mobile-web-app-capable" content="yes" />
       <meta name="apple-mobile-web-app-title" content="Akiba One" />
       <meta
@@ -97,7 +97,7 @@ export function PwaHeadLinks() {
       />
       <meta name="mobile-web-app-capable" content="yes" />
       <meta name="application-name" content="Akiba One" />
-      <meta name="msapplication-TileColor" content="#337AB7" />
+      <meta name="msapplication-TileColor" content="#3C4A99" />
       <meta name="msapplication-config" content="/browserconfig.xml" />
       <meta name="format-detection" content="telephone=no" />
       <meta name="apple-touch-fullscreen" content="yes" />

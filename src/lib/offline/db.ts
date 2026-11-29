@@ -64,11 +64,6 @@ export async function listPending(): Promise<PendingSyncItem[]> {
   return rows.sort((a, b) => a.createdAt - b.createdAt);
 }
 
-export async function countPending(): Promise<number> {
-  const rows = await listPending();
-  return rows.filter((r) => r.status === "pending" || r.status === "syncing").length;
-}
-
 export async function deletePending(id: string): Promise<void> {
   const db = await openDb();
   const tx = db.transaction(PENDING, "readwrite");
@@ -77,35 +72,32 @@ export async function deletePending(id: string): Promise<void> {
   db.close();
 }
 
-export async function markPendingFailed(
-  id: string,
-  error: string,
+/**
+ * Enregistre un échec. Rien n'est jamais supprimé ici : une action reste en
+ * file jusqu'à son envoi ou sa suppression par l'utilisateur.
+ */
+export async function markPendingAttempt(
+  item: PendingSyncItem,
+  outcome: { error: string; failureKind?: "review" | "rejected" },
 ): Promise<void> {
-  const rows = await listPending();
-  const item = rows.find((r) => r.id === id);
-  if (!item) return;
   await upsertPending({
     ...item,
-    status: "failed",
+    status: outcome.failureKind ? "failed" : "pending",
+    failureKind: outcome.failureKind,
     attempts: item.attempts + 1,
-    lastError: error.slice(0, 280),
+    lastError: outcome.error.slice(0, 280),
     updatedAt: Date.now(),
   });
 }
 
-export async function gcPending(opts?: {
-  maxAttempts?: number;
-  maxAgeMs?: number;
-}): Promise<void> {
-  const maxAttempts = opts?.maxAttempts ?? 10;
-  const maxAgeMs = opts?.maxAgeMs ?? 7 * 24 * 3600 * 1000;
-  const cutoff = Date.now() - maxAgeMs;
-  const rows = await listPending();
-  for (const row of rows) {
-    if (row.attempts >= maxAttempts || row.createdAt < cutoff) {
-      await deletePending(row.id);
-    }
-  }
+/** Efface les données téléchargées (la file d'envoi est conservée). */
+export async function clearPreparedData(): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([PREPARED, META], "readwrite");
+  tx.objectStore(PREPARED).clear();
+  tx.objectStore(META).clear();
+  await txDone(tx);
+  db.close();
 }
 
 export async function savePreparedBundle(

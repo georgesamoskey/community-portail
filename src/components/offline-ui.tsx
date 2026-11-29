@@ -131,6 +131,86 @@ export function SyncStatusChip() {
   );
 }
 
+function describePending(raw: string): string {
+  try {
+    const p = JSON.parse(raw) as { montant?: number; paymentMethod?: string };
+    return [p.montant, p.paymentMethod?.replace(/_/g, " ")]
+      .filter(Boolean)
+      .join(" · ");
+  } catch {
+    return "";
+  }
+}
+
+/** Cotisations non parties : l'utilisateur renvoie ou supprime, rien d'automatique. */
+export function FailedSyncPanel() {
+  const offline = useOfflineOptional();
+  const { t } = useI18n();
+  const failed = offline?.pending.filter((p) => p.status === "failed") ?? [];
+  if (!offline || failed.length === 0) return null;
+
+  return (
+    <section
+      role="alert"
+      className="border-b border-[color:var(--warn-border)] bg-[var(--warn-bg)] px-4 py-3 text-xs text-[color:var(--warn-fg)]"
+    >
+      <p className="font-bold">{t("pwa.failedTitle", { n: failed.length })}</p>
+      <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto">
+        {failed.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">
+                {describePending(p.payload)} ·{" "}
+                {new Date(p.createdAt).toLocaleString()}
+              </span>
+              <span className="block">
+                {p.failureKind === "rejected"
+                  ? t("pwa.failedRejected")
+                  : t("pwa.failedReview")}
+                {p.lastError ? ` (${p.lastError})` : ""}
+              </span>
+            </span>
+            <a
+              className="font-bold underline"
+              href={`/app/contributions/${contributionIdOf(p.payload)}`}
+            >
+              {t("pwa.failedCheck")}
+            </a>
+            <button
+              type="button"
+              disabled={!offline.online}
+              className="rounded-lg bg-brand-500 px-2.5 py-1 font-bold text-white disabled:opacity-50"
+              onClick={() => void offline.retry(p.id)}
+            >
+              {t("pwa.failedRetry")}
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-current px-2.5 py-1 font-bold"
+              onClick={() => {
+                if (window.confirm(t("pwa.failedDiscardConfirm"))) {
+                  void offline.discard(p.id);
+                }
+              }}
+            >
+              {t("pwa.failedDiscard")}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function contributionIdOf(raw: string): string {
+  try {
+    const p = JSON.parse(raw) as { contributionId?: string };
+    return encodeURIComponent(p.contributionId ?? "");
+  } catch {
+    return "";
+  }
+}
+
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -272,7 +352,7 @@ export function PwaInstallPrompt() {
       <button
         type="button"
         onClick={() => void runInstall()}
-        className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-3 z-[60] flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-lift native-pressable md:bottom-6"
+        className="install-fab fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-3 z-[60] flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-lift native-pressable md:bottom-6"
         aria-label={t("pwa.installCta")}
         title={t("pwa.installTitle")}
       >
@@ -300,7 +380,7 @@ export function PwaInstallPrompt() {
           setCompact(false);
           localStorage.removeItem("akiba-ios-install-dismissed");
         }}
-        className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-3 z-[60] flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-lift native-pressable md:bottom-6"
+        className="install-fab fixed bottom-[calc(6rem+env(safe-area-inset-bottom))] right-3 z-[60] flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-500 text-white shadow-lift native-pressable md:bottom-6"
         aria-label={t("pwa.installIosTitle")}
         title={t("pwa.installIosTitle")}
       >
@@ -321,7 +401,7 @@ export function PwaInstallPrompt() {
 
   if (deferred && !dismissed) {
     return (
-      <div className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[60] mx-auto max-w-md rounded-2xl border border-ink/[0.08] bg-surface/95 p-3 shadow-lift backdrop-blur-xl social-rise md:bottom-6">
+      <div className="fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-[60] mx-auto max-w-md rounded-2xl border border-ink/[0.08] bg-surface/95 p-3 shadow-lift backdrop-blur-xl social-rise md:bottom-6">
         <div className="flex items-start gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -372,7 +452,7 @@ export function PwaInstallPrompt() {
   if (!iosHint) return null;
 
   return (
-    <div className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[60] mx-auto max-w-md overflow-hidden rounded-2xl border border-ink/[0.08] bg-surface/95 shadow-lift backdrop-blur-xl social-rise md:bottom-6">
+    <div className="fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-[60] mx-auto max-w-md overflow-hidden rounded-2xl border border-ink/[0.08] bg-surface/95 shadow-lift backdrop-blur-xl social-rise md:bottom-6">
       <div className="mobile-trust-gradient px-4 py-3 text-white">
         <p className="text-sm font-bold">{t("pwa.installIosTitle")}</p>
         <p className="mt-0.5 text-xs text-white/80">{t("pwa.installIosHint")}</p>

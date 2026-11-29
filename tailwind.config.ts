@@ -1,8 +1,8 @@
 import type { Config } from "tailwindcss";
 
 /**
- * Palette « Confiance & Assurance » — ISO Android (Color.kt)
- * Trust Blue · Navy · Trust Teal — tokens CSS (:root / html.dark)
+ * Palette ISO Android (Color.kt / Theme.kt) : indigo de marque et or
+ * tokens CSS (:root / html.dark)
  */
 export default {
   darkMode: "class",

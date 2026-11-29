@@ -27,6 +27,8 @@ const ALLOWED_PREFIXES = [
   "reports",
   "support",
   "referral",
+  // File hors ligne uniquement, pas les autres routes `regional/*`.
+  "regional/offline",
 ];
 
 function isBlockedPath(rel: string): boolean {

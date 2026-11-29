@@ -1,4 +1,6 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { inviteRouteFromText } from "@/lib/deep-links";
 
 type Search = {
   title?: string;
@@ -17,6 +19,13 @@ export default async function ShareTargetPage({
   const text = (sp.text ?? "").trim();
   const url = (sp.url ?? "").trim();
   const payload = [title, text, url].filter(Boolean).join("\n").trim();
+
+  const host = (await headers()).get("host");
+  const invite = inviteRouteFromText(
+    url || text || title,
+    host ? [host] : [],
+  ) ?? inviteRouteFromText(payload, host ? [host] : []);
+  if (invite) redirect(invite);
 
   const dest = new URLSearchParams();
   dest.set("shared", "1");

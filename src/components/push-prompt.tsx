@@ -93,7 +93,7 @@ export function ContextualPushPrompt() {
     <div
       className={cx(
         "fixed inset-x-3 z-[70] mx-auto max-w-md rounded-2xl border border-ink/[0.08] bg-surface/95 p-3.5 shadow-lift backdrop-blur-xl",
-        "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6",
+        "bottom-[calc(6.25rem+env(safe-area-inset-bottom))] md:bottom-6",
       )}
       role="dialog"
       aria-label={t("security.pushTitle")}

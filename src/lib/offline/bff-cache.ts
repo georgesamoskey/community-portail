@@ -55,3 +55,14 @@ export async function readCachedBffGet<T>(path: string): Promise<T | null> {
     return null;
   }
 }
+
+export async function clearBffCache(): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(STORE, "readwrite");
+  tx.objectStore(STORE).clear();
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}

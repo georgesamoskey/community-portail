@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useSession, signOut } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { useLogout } from "@/lib/offline/use-logout";
 import { useI18n } from "@/lib/i18n/context";
 import { useBff } from "@/lib/use-bff";
 import { bffFetch, BffError } from "@/lib/bff-fetch";
@@ -18,6 +19,7 @@ type Profile = Record<string, unknown>;
 export default function ProfileHubPage() {
   const { t } = useI18n();
   const { data: session } = useSession();
+  const { logout } = useLogout();
   const engagement = useBff<{
     currentStreak?: number;
     level?: number;
@@ -67,7 +69,7 @@ export default function ProfileHubPage() {
   return (
     <div className="space-y-4 pb-10">
       <MobileHero className="!rounded-b-[1.75rem] text-center">
-        <div className="mx-auto ring-4 ring-white/30 rounded-full">
+        <div className="mx-auto w-fit rounded-full ring-4 ring-white/30">
           <MemberAvatar
             name={fullName}
             avatarUrl={avatarPath || null}
@@ -159,7 +161,7 @@ export default function ProfileHubPage() {
         <SettingsRow
           title={t("nav.logout")}
           danger
-          onClick={() => void signOut({ callbackUrl: "/login" })}
+          onClick={() => void logout()}
         />
       </div>
     </div>

@@ -101,12 +101,15 @@ export function BottomSheet({
   title,
   children,
   detent = "auto",
+  allScreens = false,
 }: {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
   detent?: "auto" | "full";
+  /** Affiche aussi la feuille sur grand écran. */
+  allScreens?: boolean;
 }) {
   const titleId = useId();
   const startY = useRef(0);
@@ -134,7 +137,10 @@ export function BottomSheet({
   if (typeof document === "undefined" || !open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] md:hidden" role="presentation">
+    <div
+      className={cx("fixed inset-0 z-[110]", !allScreens && "md:hidden")}
+      role="presentation"
+    >
       <button
         type="button"
         className="absolute inset-0 animate-[native-fade_0.2s_ease] bg-ink/45 backdrop-blur-[2px]"
