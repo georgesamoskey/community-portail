@@ -1,19 +1,15 @@
 "use client";
 
+/** `LoginScreen(isRegister = true)` (app Android). */
+
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { signIn } from "next-auth/react";
-import {
-  AuthField,
-  AuthShell,
-  authBtnClass,
-  authBtnSecondaryClass,
-  authInputClass,
-} from "@/components/auth-shell";
 import { useI18n } from "@/lib/i18n/context";
 import { COUNTRY_META, type CountryCode } from "@/lib/i18n/config";
-import { CountrySelect } from "@/components/country-select";
+import { countryFromPhoneInput } from "@/lib/phone-country";
+import { countryOptions } from "@/lib/country-flag";
 import {
   PublicAuthError,
   registerAccount,
@@ -21,31 +17,63 @@ import {
   resendOtp,
 } from "@/lib/public-auth";
 import { useOtpResendCooldown } from "@/lib/use-otp-resend-cooldown";
+import {
+  MIN_PASSWORD,
+  cleanOtp,
+  cleanPhone,
+  cleanReferral,
+  countdown,
+  phoneValidFor,
+} from "@/lib/auth-form";
+import { saveSessionHint } from "@/lib/session-hint";
+import {
+  AuthButton,
+  AuthField,
+  AuthScaffold,
+  CountryField,
+  PasswordField,
+  PasswordStrength,
+  SectionLabel,
+} from "@/components/mobile/auth";
+import { MButton, buttonClass } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
+
+type Otp = { requestId: string; expiresIn: number; devCode?: string };
 
 function RegisterInner() {
   const { t, country, setCountry } = useI18n();
   const router = useRouter();
   const params = useSearchParams();
   const inviteToken = (params.get("invite") ?? "").trim();
-  const [step, setStep] = useState<0 | 1>(0);
+  const linkCode = cleanReferral(params.get("ref") ?? "");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [phone, setPhone] = useState(params.get("phone") ?? "");
   const [password, setPassword] = useState("");
-  const [showPwd, setShowPwd] = useState(false);
-  const [referral, setReferral] = useState(params.get("ref") ?? "");
-  const [otpCode, setOtpCode] = useState("");
-  const [otpRequestId, setOtpRequestId] = useState("");
-  const [devHint, setDevHint] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState("");
+  const [referral, setReferral] = useState(linkCode);
+  const [referrer, setReferrer] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [otp, setOtp] = useState<Otp | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inviteTitle, setInviteTitle] = useState<string | null>(null);
+  const lock = useRef(false);
+  const refs = {
+    first: useRef<HTMLInputElement>(null),
+    last: useRef<HTMLInputElement>(null),
+    phone: useRef<HTMLInputElement>(null),
+    password: useRef<HTMLInputElement>(null),
+    confirm: useRef<HTMLInputElement>(null),
+    code: useRef<HTMLInputElement>(null),
+  };
   const { secondsLeft, canResend, arm } = useOtpResendCooldown();
 
+  const queryCountry = params.get("country");
   useEffect(() => {
-    const c = params.get("country");
-    if (c) setCountry(c as CountryCode);
-  }, [params, setCountry]);
+    if (queryCountry) setCountry(queryCountry as CountryCode);
+  }, [queryCountry, setCountry]);
 
   useEffect(() => {
     if (!inviteToken) return;
@@ -54,9 +82,7 @@ function RegisterInner() {
       .then(async (res) => {
         if (!res.ok) return;
         const data = (await res.json()) as { contributionTitle?: string };
-        if (!cancelled && data.contributionTitle) {
-          setInviteTitle(data.contributionTitle);
-        }
+        if (!cancelled && data.contributionTitle) setInviteTitle(data.contributionTitle);
       })
       .catch(() => undefined);
     return () => {
@@ -64,40 +90,90 @@ function RegisterInner() {
     };
   }, [inviteToken]);
 
-  const sendOtp = async () => {
+  useEffect(() => {
+    if (!linkCode) return;
+    let cancelled = false;
+    void fetch(`/api/public/referral/${encodeURIComponent(linkCode)}`)
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as { found?: boolean; inviterLabel?: string };
+        if (!cancelled && data.found !== false) setReferrer(data.inviterLabel ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [linkCode]);
+
+  const countryName = countryOptions().find((o) => o.code === country)?.name ?? country;
+  const errors = {
+    first: firstName.trim() ? null : t("m.parity_g_err_first_name"),
+    last: lastName.trim() ? null : t("m.parity_g_err_last_name"),
+    phone: !phone.trim()
+      ? t("m.parity_g_err_phone_required")
+      : phoneValidFor(phone, country)
+        ? null
+        : t("m.parity_g_err_phone_invalid", { a: countryName }),
+    password: password.length < MIN_PASSWORD ? t("m.parity_g_err_password_short") : null,
+    confirm: password === confirm ? null : t("m.parity_g_err_password_mismatch"),
+    code: !otp || code.length === 6 ? null : t("m.parity_g_err_otp_incomplete"),
+  };
+
+  const resetOtp = () => {
+    setOtp(null);
+    setCode("");
+  };
+
+  const edit = (set: (value: string) => void) => (value: string) => {
+    set(value);
+    setError(null);
+  };
+
+  const run = async (task: () => Promise<void>) => {
+    if (lock.current) return;
+    lock.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await requestOtp(phone.trim(), country);
-      setOtpRequestId(res.requestId);
-      arm(res.resendAfter);
-      if (res.devCode) setDevHint(`${t("register.devCode")}: ${res.devCode}`);
-      setStep(1);
+      await task();
     } catch (e) {
-      setError(
-        e instanceof PublicAuthError ? e.message : t("common.error"),
-      );
+      setError(e instanceof PublicAuthError ? e.message : t("common.error"));
     } finally {
+      lock.current = false;
       setBusy(false);
     }
   };
 
-  const onCreate = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const sendCode = (previous?: string) =>
+    run(async () => {
+      const res = previous
+        ? await resendOtp(phone.trim(), previous, country)
+        : await requestOtp(phone.trim(), country);
+      setOtp({
+        requestId: res.requestId,
+        expiresIn: res.expiresIn ?? 0,
+        devCode: res.devCode,
+      });
+      setCode(res.devCode?.length === 6 ? res.devCode : "");
+      arm(res.resendAfter);
+      setShowErrors(false);
+      setTimeout(() => refs.code.current?.focus(), 0);
+    });
+
+  const create = (requestId: string) =>
+    run(async () => {
       await registerAccount({
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         phone: phone.trim(),
         password,
         country,
-        otpRequestId,
-        otpCode: otpCode.trim(),
-        referralCode: referral.trim() || undefined,
+        otpRequestId: requestId,
+        otpCode: code,
+        referralCode: referral || undefined,
         inviteToken: inviteToken || undefined,
       });
-      const afterRegister = inviteToken
+      const after = inviteToken
         ? `/invite/${encodeURIComponent(inviteToken)}?joined=1`
         : "/app";
       const login = await signIn("password", {
@@ -105,212 +181,172 @@ function RegisterInner() {
         password,
         country,
         redirect: false,
-        callbackUrl: afterRegister,
-      });
-      if (login?.error) {
+        callbackUrl: after,
+      }).catch(() => null);
+      if (!login || login.error) {
         router.replace(
           `/login?registered=1&phone=${encodeURIComponent(phone.trim())}${
-            inviteToken
-              ? `&callbackUrl=${encodeURIComponent(afterRegister)}`
-              : ""
+            inviteToken ? `&callbackUrl=${encodeURIComponent(after)}` : ""
           }`,
         );
         return;
       }
-      window.location.href = afterRegister;
-    } catch (e) {
-      setError(
-        e instanceof PublicAuthError ? e.message : t("common.error"),
-      );
-    } finally {
-      setBusy(false);
+      saveSessionHint({ phone: phone.trim(), country });
+      window.location.href = after;
+      await new Promise((resolve) => setTimeout(resolve, 8000));
+    });
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const first = (["first", "last", "phone", "password", "confirm", "code"] as const).find(
+      (key) => errors[key],
+    );
+    if (first) {
+      setShowErrors(true);
+      refs[first].current?.focus();
+      return;
     }
+    if (otp) void create(otp.requestId);
+    else void sendCode();
   };
 
+  const step = otp ? 2 : 1;
+
   return (
-    <AuthShell>
-      <div className="mb-6">
-        <h1 className="font-display text-3xl font-bold tracking-tight text-ink">
-          {t("register.title")}
-        </h1>
-        <p className="mt-2 text-sm text-ink-mute">{t("register.subtitle")}</p>
+    <AuthScaffold
+      title={t("m.login_title_register")}
+      subtitle={t("m.login_subtitle_register")}
+      back="/login"
+    >
+      <form className="space-y-3" onSubmit={submit} noValidate>
+        <div aria-label={t("m.parity_g_step_format", { a: step, b: 2 })} role="group">
+          <div className="flex gap-1.5" aria-hidden>
+            <span className="h-1 flex-1 rounded-full bg-brand-500" />
+            <span className={`h-1 flex-1 rounded-full ${step === 2 ? "bg-brand-500" : "bg-[var(--outline-variant)]"}`} />
+          </div>
+          <p className="mt-1.5 text-xs text-ink-mute">
+            {`${t("m.parity_g_step_format", { a: step, b: 2 })} · ${t(step === 1 ? "m.parity_g_step_info" : "m.parity_g_step_verify")}`}
+          </p>
+        </div>
+
         {inviteToken ? (
-          <p className="mt-3 rounded-xl bg-mint-50 px-3 py-2.5 text-sm text-mint-900">
+          <Notice tone="ok">
             {inviteTitle
               ? t("invite.registerBanner", { title: inviteTitle })
               : t("invite.registerBannerGeneric")}
-          </p>
+          </Notice>
         ) : null}
-      </div>
 
-      {error ? (
-        <p className="mb-4 rounded-xl bg-brand-50 px-3 py-2.5 text-sm text-brand-900">
-          {error}
-        </p>
-      ) : null}
+        <SectionLabel>{t("m.parity_g_section_identity")}</SectionLabel>
+        <AuthField ref={refs.first} label={t("m.login_first_name")} autoComplete="given-name" autoCapitalize="words" value={firstName} onChange={(e) => edit(setFirstName)(e.target.value)} error={errors.first} showError={showErrors} />
+        <AuthField ref={refs.last} label={t("m.login_last_name")} autoComplete="family-name" autoCapitalize="words" value={lastName} onChange={(e) => edit(setLastName)(e.target.value)} error={errors.last} showError={showErrors} />
 
-      {step === 0 ? (
-        <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <AuthField label={t("register.firstName")}>
-              <input
-                className={authInputClass}
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                autoComplete="given-name"
-                required
-              />
-            </AuthField>
-            <AuthField label={t("register.lastName")}>
-              <input
-                className={authInputClass}
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                autoComplete="family-name"
-                required
-              />
-            </AuthField>
+        <SectionLabel>{t("m.parity_g_section_phone")}</SectionLabel>
+        <CountryField
+          value={country}
+          disabled={busy}
+          onChange={(next) => {
+            setCountry(next);
+            resetOtp();
+          }}
+        />
+        <AuthField
+          ref={refs.phone}
+          label={t("m.login_phone")}
+          placeholder={`${COUNTRY_META[country].dial} ${t("m.login_phone_placeholder")}`}
+          type="tel"
+          inputMode="tel"
+          autoComplete="tel"
+          value={phone}
+          onChange={(e) => {
+            const next = cleanPhone(e.target.value);
+            edit(setPhone)(next);
+            const inferred = countryFromPhoneInput(next);
+            if (inferred && inferred !== country) setCountry(inferred);
+            if (otp) resetOtp();
+          }}
+          error={errors.phone}
+          showError={showErrors}
+          hint={errors.phone ? undefined : t("m.parity_g_phone_ok")}
+          ok
+        />
+
+        <SectionLabel>{t("m.parity_g_section_security")}</SectionLabel>
+        <PasswordField ref={refs.password} label={t("m.login_password")} autoComplete="new-password" value={password} onChange={(e) => edit(setPassword)(e.target.value)} error={errors.password} showError={showErrors} hint={t("m.parity_g_password_hint")} />
+        <PasswordStrength password={password} />
+        <PasswordField ref={refs.confirm} label={t("m.parity_g_confirm_password")} autoComplete="new-password" value={confirm} onChange={(e) => edit(setConfirm)(e.target.value)} error={errors.confirm} showError={showErrors} />
+
+        <SectionLabel>{t("m.parity_g_section_referral")}</SectionLabel>
+        <AuthField
+          label={t("m.login_referral_code")}
+          placeholder={t("m.login_referral_code_hint")}
+          autoCapitalize="characters"
+          autoComplete="off"
+          value={referral}
+          onChange={(e) => edit(setReferral)(cleanReferral(e.target.value))}
+          hint={
+            referral && referral === linkCode
+              ? referrer
+                ? t("m.login_referral_invited_by", { a: referrer })
+                : `${t("m.login_referral_prefilled_hint")} · ${t("m.parity_g_referral_edit")}`
+              : undefined
+          }
+          ok
+        />
+
+        {otp ? (
+          <div className="space-y-2 pt-2">
+            <p role="status" className="text-xs text-ink-mute">{t("m.login_otp_sent_hint")}</p>
+            {otp.devCode ? (
+              <p role="status" className="text-xs text-brand-600">
+                {t("m.login_otp_dev_code_hint", { a: otp.devCode })}
+              </p>
+            ) : null}
+            <AuthField ref={refs.code} label={t("m.login_otp_code")} placeholder="••••••" inputMode="numeric" autoComplete="one-time-code" className="tracking-[0.35em]" value={code} onChange={(e) => edit(setCode)(cleanOtp(e.target.value))} error={errors.code} showError={showErrors} />
+            <MButton variant="text" onClick={() => { resetOtp(); refs.phone.current?.focus(); }}>
+              {t("m.login_otp_change_phone")}
+            </MButton>
           </div>
-          <AuthField label={t("common.country")}>
-            <CountrySelect
-              value={country}
-              onChange={setCountry}
-              className={`${authInputClass} !pl-10`}
-            />
-          </AuthField>
-          <AuthField label={t("auth.phone")}>
-            <input
-              className={authInputClass}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder={`${COUNTRY_META[country].dial}…`}
-              required
-            />
-          </AuthField>
-          <AuthField label={t("auth.password")}>
-            <div className="relative">
-              <input
-                className={`${authInputClass} pr-12`}
-                type={showPwd ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="new-password"
-                minLength={6}
-                required
-              />
-              <button
-                type="button"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-ink-mute"
-                onClick={() => setShowPwd((v) => !v)}
-              >
-                {showPwd ? t("auth.hidePwd") : t("auth.showPwd")}
-              </button>
-            </div>
-          </AuthField>
-          <AuthField label={t("register.referralOptional")}>
-            <input
-              className={authInputClass}
-              value={referral}
-              onChange={(e) => setReferral(e.target.value.toUpperCase())}
-              placeholder="AB12CD34"
-            />
-          </AuthField>
-          <button
-            type="button"
-            className={authBtnClass}
-            disabled={
-              busy ||
-              !firstName.trim() ||
-              !lastName.trim() ||
-              !phone.trim() ||
-              password.length < 6
-            }
-            onClick={() => void sendOtp()}
-          >
-            {busy ? t("common.loading") : t("register.sendOtp")}
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <p className="text-sm text-ink-mute">
-            {t("register.otpSentTo", { phone })}
-          </p>
-          {devHint ? (
-            <p className="rounded-xl bg-mint-50 px-3 py-2 text-xs font-semibold text-mint-800">
-              {devHint}
-            </p>
-          ) : null}
-          <AuthField label={t("register.otpCode")}>
-            <input
-              className={authInputClass}
-              value={otpCode}
-              onChange={(e) =>
-                setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              placeholder="123456"
-            />
-          </AuthField>
-          <button
-            type="button"
-            className={authBtnClass}
-            disabled={busy || otpCode.length < 6}
-            onClick={() => void onCreate()}
-          >
-            {busy ? t("common.loading") : t("register.create")}
-          </button>
-          <button
-            type="button"
-            className={authBtnSecondaryClass}
-            disabled={busy || !canResend}
-            onClick={() => {
-              if (!canResend) return;
-              setBusy(true);
-              setError(null);
-              void resendOtp(phone.trim(), otpRequestId, country)
-                .then((r) => {
-                  setOtpRequestId(r.requestId);
-                  arm(r.resendAfter);
-                  if (r.devCode)
-                    setDevHint(`${t("register.devCode")}: ${r.devCode}`);
-                })
-                .catch((e) =>
-                  setError(
-                    e instanceof PublicAuthError ? e.message : t("common.error"),
-                  ),
-                )
-                .finally(() => setBusy(false));
-            }}
-          >
-            {canResend
-              ? t("register.resendOtp")
-              : t("auth.resendWait", { seconds: secondsLeft })}
-          </button>
-          <button
-            type="button"
-            className="w-full text-sm font-semibold text-ink-mute"
-            onClick={() => setStep(0)}
-          >
-            {t("common.back")}
-          </button>
-        </div>
-      )}
+        ) : null}
 
-      <p className="mt-6 text-center text-sm">
-        <Link href="/login" className="font-semibold text-brand-600">
-          {t("auth.signIn")}
+        {error ? <Notice tone="error">{error}</Notice> : null}
+
+        <div className="pt-2">
+          <AuthButton busy={busy} disabled={busy}>
+            {t(otp ? "m.login_button_register" : "m.login_button_request_otp")}
+          </AuthButton>
+        </div>
+
+        {otp ? (
+          <>
+            {otp.expiresIn > 0 ? (
+              <p className="text-center text-xs text-ink-mute">
+                {t("m.login_otp_valid_for", { a: Math.ceil(otp.expiresIn / 60) })}
+              </p>
+            ) : null}
+            <MButton variant="text" className="w-full" disabled={busy || !canResend} onClick={() => void sendCode(otp.requestId)}>
+              {canResend
+                ? t("m.login_resend_otp")
+                : t("m.login_resend_otp_in", { a: countdown(secondsLeft) })}
+            </MButton>
+          </>
+        ) : null}
+      </form>
+
+      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-1 text-sm text-ink-mute">
+        {t("m.login_already_registered")}
+        <Link href="/login" className={`${buttonClass("text")} !font-bold`}>
+          {t("m.login_switch_to_login")}
         </Link>
       </p>
-    </AuthShell>
+      <p className="mt-2 text-center text-xs text-ink-mute">{t("m.login_privacy")}</p>
+    </AuthScaffold>
   );
 }
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<p className="p-8 text-center text-sm">…</p>}>
+    <Suspense fallback={<div className="auth-halo min-h-dvh" />}>
       <RegisterInner />
     </Suspense>
   );

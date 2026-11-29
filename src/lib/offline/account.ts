@@ -12,6 +12,7 @@ import { clearChatData, listChatOutbox, removeChatOutbox, stampChatOutbox } from
 import { clearBffCache } from "./bff-cache";
 import { clearPreparedData, deletePending, listPending, upsertPending } from "./db";
 import { getOwner, isOwnedBy, setOwner } from "./owner-key";
+import { saveSessionHint } from "@/lib/session-hint";
 
 /** Réglages personnels. Thème, langue et rappels d'installation restent. */
 const PERSONAL_KEYS = [
@@ -159,5 +160,6 @@ export async function forgetCurrentAccount(): Promise<void> {
     }
   });
   await purgeLocalData();
+  saveSessionHint(null);
   setOwner(null);
 }

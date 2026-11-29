@@ -1,221 +1,207 @@
 "use client";
 
+/** `ForgotPasswordScreen` (app Android). */
+
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Suspense, useState } from "react";
-import {
-  AuthField,
-  AuthShell,
-  authBtnClass,
-  authBtnSecondaryClass,
-  authInputClass,
-} from "@/components/auth-shell";
+import { useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { COUNTRY_META } from "@/lib/i18n/config";
-import { CountrySelect } from "@/components/country-select";
+import { countryFromPhoneInput } from "@/lib/phone-country";
 import {
   forgotPassword,
   PublicAuthError,
   resetPassword,
 } from "@/lib/public-auth";
 import { useOtpResendCooldown } from "@/lib/use-otp-resend-cooldown";
+import {
+  MIN_PASSWORD,
+  cleanOtp,
+  cleanPhone,
+  countdown,
+} from "@/lib/auth-form";
+import {
+  AuthButton,
+  AuthField,
+  AuthScaffold,
+  CountryField,
+  PasswordField,
+} from "@/components/mobile/auth";
+import { MButton } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
+import { IconCheckCircle } from "@/components/mobile/material";
 
-function ForgotInner() {
-  const { t, country, setCountry } = useI18n();
-  const router = useRouter();
-  const [step, setStep] = useState<0 | 1 | 2>(0);
-  const [phone, setPhone] = useState("");
-  const [otpRequestId, setOtpRequestId] = useState("");
-  const [otpCode, setOtpCode] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [showPwd, setShowPwd] = useState(false);
-  const [devHint, setDevHint] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const { secondsLeft, canResend, arm } = useOtpResendCooldown();
-
-  const sendCode = async () => {
-    if (step === 1 && !canResend) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await forgotPassword(phone.trim(), country);
-      const id = res.requestId ?? "";
-      setOtpRequestId(id);
-      arm(res.resendAfter);
-      if (res.devCode) setDevHint(`${t("register.devCode")}: ${res.devCode}`);
-      setStep(1);
-    } catch (e) {
-      setError(
-        e instanceof PublicAuthError ? e.message : t("common.error"),
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onReset = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await resetPassword({
-        phone: phone.trim(),
-        otpRequestId,
-        otpCode: otpCode.trim(),
-        newPassword,
-        country,
-      });
-      setStep(2);
-    } catch (e) {
-      setError(
-        e instanceof PublicAuthError ? e.message : t("common.error"),
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <AuthShell>
-      <div className="mb-6">
-        <h1 className="font-display text-3xl font-bold tracking-tight text-ink">
-          {t("forgot.title")}
-        </h1>
-        <p className="mt-2 text-sm text-ink-mute">{t("forgot.subtitle")}</p>
-      </div>
-
-      {error ? (
-        <p className="mb-4 rounded-xl bg-brand-50 px-3 py-2.5 text-sm text-brand-900">
-          {error}
-        </p>
-      ) : null}
-
-      {step === 0 ? (
-        <div className="space-y-4">
-          <AuthField label={t("common.country")}>
-            <CountrySelect
-              value={country}
-              onChange={setCountry}
-              className={`${authInputClass} !pl-10`}
-            />
-          </AuthField>
-          <AuthField label={t("auth.phone")}>
-            <input
-              className={authInputClass}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              inputMode="tel"
-              placeholder={`${COUNTRY_META[country].dial}…`}
-            />
-          </AuthField>
-          <button
-            type="button"
-            className={authBtnClass}
-            disabled={busy || !phone.trim()}
-            onClick={() => void sendCode()}
-          >
-            {busy ? t("common.loading") : t("forgot.sendCode")}
-          </button>
-        </div>
-      ) : null}
-
-      {step === 1 ? (
-        <div className="space-y-4">
-          {devHint ? (
-            <p className="rounded-xl bg-mint-50 px-3 py-2 text-xs font-semibold text-mint-800">
-              {devHint}
-            </p>
-          ) : null}
-          <AuthField label={t("register.otpCode")}>
-            <input
-              className={authInputClass}
-              value={otpCode}
-              onChange={(e) =>
-                setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
-              }
-              inputMode="numeric"
-            />
-          </AuthField>
-          <AuthField label={t("forgot.newPassword")}>
-            <div className="relative">
-              <input
-                className={`${authInputClass} pr-12`}
-                type={showPwd ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                minLength={6}
-              />
-              <button
-                type="button"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-ink-mute"
-                onClick={() => setShowPwd((v) => !v)}
-              >
-                {showPwd ? t("auth.hidePwd") : t("auth.showPwd")}
-              </button>
-            </div>
-          </AuthField>
-          <button
-            type="button"
-            className={authBtnClass}
-            disabled={busy || otpCode.length < 6 || newPassword.length < 6}
-            onClick={() => void onReset()}
-          >
-            {busy ? t("common.loading") : t("forgot.reset")}
-          </button>
-          <button
-            type="button"
-            className={authBtnSecondaryClass}
-            disabled={busy || !canResend}
-            onClick={() => void sendCode()}
-          >
-            {canResend
-              ? t("auth.resendOtp")
-              : t("auth.resendWait", { seconds: secondsLeft })}
-          </button>
-          <button
-            type="button"
-            className={authBtnSecondaryClass}
-            onClick={() => setStep(0)}
-          >
-            {t("common.back")}
-          </button>
-        </div>
-      ) : null}
-
-      {step === 2 ? (
-        <div className="space-y-4 text-center">
-          <p className="rounded-xl bg-mint-50 px-4 py-3 text-sm font-semibold text-mint-900">
-            {t("forgot.done")}
-          </p>
-          <button
-            type="button"
-            className={authBtnClass}
-            onClick={() =>
-              router.replace(
-                `/login?phone=${encodeURIComponent(phone.trim())}`,
-              )
-            }
-          >
-            {t("forgot.backToLogin")}
-          </button>
-        </div>
-      ) : null}
-
-      {step < 2 ? (
-        <p className="mt-6 text-center text-sm">
-          <Link href="/login" className="font-semibold text-brand-600">
-            {t("forgot.backToLogin")}
-          </Link>
-        </p>
-      ) : null}
-    </AuthShell>
-  );
-}
+type Otp = { requestId: string; expiresIn: number; devCode?: string };
 
 export default function ForgotPasswordPage() {
+  const { t, country, setCountry } = useI18n();
+  const [phone, setPhone] = useState("");
+  const [otp, setOtp] = useState<Otp | null>(null);
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [showErrors, setShowErrors] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const lock = useRef(false);
+  const refs = {
+    phone: useRef<HTMLInputElement>(null),
+    code: useRef<HTMLInputElement>(null),
+    password: useRef<HTMLInputElement>(null),
+    confirm: useRef<HTMLInputElement>(null),
+  };
+  const { secondsLeft, canResend, arm } = useOtpResendCooldown();
+
+  const errors = {
+    phone: phone.trim() ? null : t("m.parity_g_err_phone_required"),
+    code: code.length === 6 ? null : t("m.parity_g_err_otp_incomplete"),
+    password: password.length < MIN_PASSWORD ? t("m.parity_g_err_password_short") : null,
+    confirm: password === confirm ? null : t("m.parity_g_err_password_mismatch"),
+  };
+
+  const run = async (task: () => Promise<void>) => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await task();
+    } catch (e) {
+      setError(e instanceof PublicAuthError ? e.message : t("common.error"));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+
+  const sendCode = () =>
+    run(async () => {
+      const res = await forgotPassword(phone.trim(), country);
+      setOtp({
+        requestId: res.requestId ?? "",
+        expiresIn: res.expiresIn ?? 0,
+        devCode: res.devCode,
+      });
+      setCode(res.devCode?.length === 6 ? res.devCode : "");
+      arm(res.resendAfter);
+      setShowErrors(false);
+      setTimeout(() => refs.code.current?.focus(), 0);
+    });
+
+  const back = () => {
+    setOtp(null);
+    setCode("");
+    setShowErrors(false);
+    setError(null);
+  };
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const keys = otp ? (["code", "password", "confirm"] as const) : (["phone"] as const);
+    const first = keys.find((key) => errors[key]);
+    if (first) {
+      setShowErrors(true);
+      refs[first].current?.focus();
+      return;
+    }
+    if (!otp) {
+      void sendCode();
+      return;
+    }
+    void run(async () => {
+      await resetPassword({
+        phone: phone.trim(),
+        otpRequestId: otp.requestId,
+        otpCode: code,
+        newPassword: password,
+        country,
+      });
+      setDone(true);
+    });
+  };
+
   return (
-    <Suspense fallback={<p className="p-8 text-center text-sm">…</p>}>
-      <ForgotInner />
-    </Suspense>
+    <AuthScaffold
+      title={t("m.forgot_password_title")}
+      subtitle={
+        done
+          ? undefined
+          : t(otp ? "m.forgot_password_step_reset" : "m.forgot_password_step_phone")
+      }
+      back="/login"
+      onBack={otp && !done ? back : undefined}
+    >
+      {done ? (
+        <div className="space-y-6">
+          <div role="status" className="flex flex-col items-center gap-4 pt-4 text-center">
+            <IconCheckCircle className="h-[72px] w-[72px] text-[#27ae60]" />
+            <h2 className="text-base font-medium text-ink">{t("m.forgot_password_success")}</h2>
+          </div>
+          <Link
+            href={`/login?phone=${encodeURIComponent(phone.trim())}&mode=password`}
+            className="native-pressable flex min-h-[54px] w-full items-center justify-center rounded-2xl bg-brand-500 text-base font-semibold text-white"
+          >
+            {t("m.login_switch_to_login")}
+          </Link>
+        </div>
+      ) : (
+        <form className="space-y-3" onSubmit={submit} noValidate>
+          {!otp ? (
+            <>
+              <CountryField value={country} onChange={setCountry} disabled={busy} />
+              <AuthField
+                ref={refs.phone}
+                label={t("m.login_phone")}
+                placeholder={`${COUNTRY_META[country].dial} ${t("m.login_phone_placeholder")}`}
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={phone}
+                onChange={(e) => {
+                  const next = cleanPhone(e.target.value);
+                  setPhone(next);
+                  setError(null);
+                  const inferred = countryFromPhoneInput(next);
+                  if (inferred && inferred !== country) setCountry(inferred);
+                }}
+                error={errors.phone}
+                showError={showErrors}
+              />
+            </>
+          ) : (
+            <>
+              {otp.devCode ? (
+                <p role="status" className="text-xs text-brand-600">
+                  {t("m.login_otp_dev_code_hint", { a: otp.devCode })}
+                </p>
+              ) : null}
+              <AuthField ref={refs.code} label={t("m.login_otp_code")} inputMode="numeric" autoComplete="one-time-code" className="tracking-[0.35em]" value={code} onChange={(e) => { setCode(cleanOtp(e.target.value)); setError(null); }} error={errors.code} showError={showErrors} hint={otp.expiresIn > 0 ? t("m.login_otp_valid_for", { a: Math.ceil(otp.expiresIn / 60) }) : undefined} />
+              <PasswordField ref={refs.password} label={t("m.new_password")} autoComplete="new-password" value={password} onChange={(e) => { setPassword(e.target.value); setError(null); }} error={errors.password} showError={showErrors} hint={t("m.parity_g_password_hint")} />
+              <PasswordField ref={refs.confirm} label={t("m.parity_g_confirm_password")} autoComplete="new-password" value={confirm} onChange={(e) => { setConfirm(e.target.value); setError(null); }} error={errors.confirm} showError={showErrors} />
+            </>
+          )}
+
+          <div className="pt-2">
+            <AuthButton busy={busy} disabled={busy}>
+              {t(otp ? "m.forgot_password_confirm" : "m.forgot_password_send_otp")}
+            </AuthButton>
+          </div>
+
+          {otp ? (
+            <>
+              <MButton variant="text" className="w-full" disabled={busy || !canResend} onClick={() => void sendCode()}>
+                {canResend
+                  ? t("m.login_resend_otp")
+                  : t("m.login_resend_otp_in", { a: countdown(secondsLeft) })}
+              </MButton>
+              <MButton variant="text" className="w-full" disabled={busy} onClick={back}>
+                {t("m.login_otp_change_phone")}
+              </MButton>
+            </>
+          ) : null}
+          {error ? <Notice tone="error">{error}</Notice> : null}
+        </form>
+      )}
+    </AuthScaffold>
   );
 }

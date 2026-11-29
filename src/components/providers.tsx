@@ -5,7 +5,7 @@ import { I18nProvider } from "@/lib/i18n/context";
 import { OfflineProvider } from "@/lib/offline/context";
 import { AccountGuard } from "@/components/account-guard";
 import { PwaRegister } from "@/components/pwa-register";
-import { OnboardingGate } from "@/components/onboarding-gate";
+import { SessionExpiryGuard } from "@/components/session-expiry-guard";
 import { SessionLockGate } from "@/components/security-gates";
 import { NativePlusBundle } from "@/components/native-plus";
 import {
@@ -30,12 +30,13 @@ export function Providers({
         <AccountGuard>
           <OfflineProvider>
             <PwaRegister />
+            <SessionExpiryGuard />
             <NativePlusBundle />
             <EdgeSwipeBack />
             <SwUpdateToast />
             <SessionLockGate>
               <PinLockGate>
-                <OnboardingGate>{children}</OnboardingGate>
+                {children}
               </PinLockGate>
             </SessionLockGate>
           </OfflineProvider>
