@@ -1,326 +1,195 @@
 "use client";
 
+/** `DiscoverScreen` (app Android). */
+
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
 import { useBff } from "@/lib/use-bff";
 import { normalizeList } from "@/lib/portal-api";
-import { trackRecoEvent } from "@/lib/reco-track";
-import {
-  NetworkInviteeRow,
-  type NetworkInvitee,
-} from "@/components/network-invitee-row";
-import { CountryBadge } from "@/components/country-select";
-import { displayCurrency } from "@/lib/mm-market";
-import { Alert, Badge, EmptyState, money, PageHeader } from "@/lib/ui";
-import { useTrustBatch } from "@/lib/use-trust-batch";
-import { SkeletonList } from "@/components/native-pro";
+import { trackRecoEvent, type RecoTargetType } from "@/lib/reco-track";
+import { bffFetch } from "@/lib/bff-fetch";
+import { africaNativeShare } from "@/lib/africa-share";
+import { pushToast } from "@/components/native-ux";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
+import { CardSkeletons, SectionHeader } from "@/components/mobile/material";
+import { MButton } from "@/components/mobile/form";
+import { Notice } from "@/components/mobile/mm-form";
 
 type Row = {
   id?: string;
+  userId?: string;
   title?: string;
   name?: string;
-  status?: string;
-  financialGoal?: number;
-  currency?: string;
+  fullName?: string;
+  displayLabel?: string;
+  country?: string;
+  category?: string;
   description?: string;
+  reason?: string;
   score?: number;
   algorithm?: string;
-  reason?: string;
-  country?: string;
 };
 
-type Invitee = NetworkInvitee;
+const list = (data: unknown) =>
+  normalizeList<Row>(data, [
+    "items",
+    "recommendations",
+    "contributions",
+    "tontines",
+    "invitees",
+    "data",
+  ]);
 
-export default function DiscoverPage() {
-  const { t } = useI18n();
-  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
-  const [invitedMarked, setInvitedMarked] = useState<Set<string>>(new Set());
-
-  const publicCagnottes = useBff<unknown>("/contributions/public?limit=24");
-  const feed = useBff<unknown>("/contributions/feed?limit=20");
-  const recoC = useBff<unknown>("/recommendations/contributions");
-  const recoT = useBff<unknown>("/recommendations/tontines");
-  const invitees = useBff<unknown>("/recommendations/invitees?limit=8");
-
-  const publicList = useMemo(
-    () =>
-      normalizeList<Row>(publicCagnottes.data, [
-        "items",
-        "contributions",
-        "data",
-      ]),
-    [publicCagnottes.data],
+function Card({
+  title,
+  subtitle,
+  href,
+  onOpen,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  href?: string;
+  onOpen?: () => void;
+  children?: React.ReactNode;
+}) {
+  const text = (
+    <>
+      <span className="block text-sm font-semibold text-ink">{title}</span>
+      {subtitle ? <span className="block text-xs text-ink-mute">{subtitle}</span> : null}
+    </>
   );
-  const feedList = useMemo(
-    () => normalizeList<Row>(feed.data, ["items", "contributions", "data"]),
-    [feed.data],
-  );
-  const recoCList = useMemo(
-    () =>
-      normalizeList<Row>(recoC.data, [
-        "items",
-        "recommendations",
-        "contributions",
-        "data",
-      ]).filter((r) => r.id && !dismissed.has(`c:${r.id}`)),
-    [recoC.data, dismissed],
-  );
-  const recoTList = useMemo(
-    () =>
-      normalizeList<Row>(recoT.data, [
-        "items",
-        "recommendations",
-        "tontines",
-        "data",
-      ]).filter((r) => r.id && !dismissed.has(`t:${r.id}`)),
-    [recoT.data, dismissed],
-  );
-  const inviteeList = useMemo(() => {
-    const raw = Array.isArray(invitees.data)
-      ? (invitees.data as Invitee[])
-      : normalizeList<Invitee>(invitees.data, ["items", "invitees", "data"]);
-    return raw.filter((u) => u.userId && !invitedMarked.has(u.userId));
-  }, [invitees.data, invitedMarked]);
-
-  const trustByUser = useTrustBatch(inviteeList.map((u) => u.userId));
-
-  const onClickReco = (
-    kind: "contribution" | "tontine",
-    row: Row,
-  ) => {
-    if (!row.id) return;
-    void trackRecoEvent({
-      targetType: kind,
-      targetId: row.id,
-      eventType: "click",
-      servedScore: row.score,
-      algorithm: row.algorithm,
-    });
-  };
-
-  const onRefuse = (kind: "contribution" | "tontine", row: Row) => {
-    if (!row.id) return;
-    void trackRecoEvent({
-      targetType: kind,
-      targetId: row.id,
-      eventType: "refuse",
-      servedScore: row.score,
-      algorithm: row.algorithm,
-    });
-    setDismissed((prev) => new Set(prev).add(`${kind[0]}:${row.id}`));
-  };
-
-  const markInviteSent = (u: Invitee) => {
-    if (!u.userId) return;
-    void trackRecoEvent({
-      targetType: "user",
-      targetId: u.userId,
-      eventType: "invite_sent",
-      servedScore: u.score,
-      algorithm: u.algorithm ?? "adamic_adar",
-    });
-    setInvitedMarked((prev) => new Set(prev).add(u.userId!));
-  };
-
-  const refuseInvitee = (u: Invitee) => {
-    if (!u.userId) return;
-    void trackRecoEvent({
-      targetType: "user",
-      targetId: u.userId,
-      eventType: "refuse",
-      servedScore: u.score,
-      algorithm: u.algorithm ?? "adamic_adar",
-    });
-    setInvitedMarked((prev) => new Set(prev).add(u.userId!));
-  };
-
   return (
-    <div className="space-y-8">
-      <PageHeader
-        title={t("discover.title")}
-        description={t("discover.desc")}
-      />
-
-      <section className="space-y-3">
-        <h2 className="font-display text-xl font-bold text-ink">
-          {t("discover.suggestions")}
-        </h2>
-        {recoC.error && recoT.error ? (
-          <Alert>{recoC.error}</Alert>
-        ) : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {recoCList.slice(0, 4).map((r, i) => (
-            <RecoCard
-              key={r.id ?? `c-${i}`}
-              row={r}
-              href={`/app/contributions/${r.id}`}
-              kindLabel={t("discover.pot")}
-              onOpen={() => onClickReco("contribution", r)}
-              onRefuse={() => onRefuse("contribution", r)}
-              refuseLabel={t("discover.refuse")}
-            />
-          ))}
-          {recoTList.slice(0, 2).map((r, i) => (
-            <RecoCard
-              key={r.id ?? `t-${i}`}
-              row={r}
-              href={`/app/tontines/${r.id}`}
-              kindLabel={t("nav.tontines")}
-              onOpen={() => onClickReco("tontine", r)}
-              onRefuse={() => onRefuse("tontine", r)}
-              refuseLabel={t("discover.refuse")}
-            />
-          ))}
-          {!recoC.loading &&
-            !recoT.loading &&
-            recoCList.length === 0 &&
-            recoTList.length === 0 && (
-              <EmptyState>{t("discover.noRecs")}</EmptyState>
-            )}
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="font-display text-xl font-bold text-ink">
-          {t("discover.whoInvite")}
-        </h2>
-        <p className="text-sm text-ink-mute">{t("discover.whoInviteHint")}</p>
-        {invitees.error && <Alert>{invitees.error}</Alert>}
-        {inviteeList.length === 0 && !invitees.loading ? (
-          <EmptyState>{t("discover.noInvitees")}</EmptyState>
-        ) : (
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {inviteeList.map((u) => (
-              <li key={u.userId}>
-                <NetworkInviteeRow
-                  person={u}
-                  onMarkInvited={() => markInviteSent(u)}
-                  onRefuse={() => refuseInvitee(u)}
-                  shareHref="/app/contributions"
-                  trust={u.userId ? trustByUser[u.userId] : null}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="font-display text-xl font-bold text-ink">
-          {t("discover.publicPots")}
-        </h2>
-        {publicCagnottes.loading && <SkeletonList n={2} />}
-        {publicCagnottes.error && <Alert>{publicCagnottes.error}</Alert>}
-        {!publicCagnottes.loading && publicList.length === 0 && (
-          <EmptyState>{t("discover.noPublic")}</EmptyState>
-        )}
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {publicList.map((c, i) => (
-            <li key={c.id ?? i}>
-              <Link
-                href={c.id ? `/app/contributions/${c.id}` : "/app/contributions"}
-                className="block rounded-2.5xl border border-ink/[0.06] bg-surface p-4 shadow-soft hover:border-brand-200"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="font-semibold text-ink">
-                    {c.title ?? t("discover.pot")}
-                  </p>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <CountryBadge code={c.country} />
-                    {c.status ? <Badge>{c.status}</Badge> : null}
-                  </div>
-                </div>
-                {c.financialGoal != null && (
-                  <p className="mt-1 text-sm text-ink-mute">
-                    {t("discover.goal", {
-                      amount: money(c.financialGoal, displayCurrency(c.currency, c.country)),
-                    })}
-                  </p>
-                )}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="font-display text-xl font-bold text-ink">
-          {t("discover.feed")}
-        </h2>
-        {feed.loading && <SkeletonList n={2} />}
-        {feed.error && (
-          <p className="text-sm text-ink-mute">
-            {t("discover.feedFail")} ({feed.error})
-          </p>
-        )}
-        {feedList.length > 0 ? (
-          <ul className="divide-y divide-ink/[0.06] overflow-hidden rounded-2.5xl border border-ink/[0.06] bg-surface">
-            {feedList.map((c, i) => (
-              <li key={c.id ?? i}>
-                <Link
-                  href={c.id ? `/app/contributions/${c.id}` : "#"}
-                  className="block px-4 py-3 hover:bg-brand-50/50"
-                >
-                  <p className="font-medium text-ink">{c.title ?? "—"}</p>
-                  <p className="text-xs text-ink-mute">{c.description}</p>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          !feed.loading && <EmptyState>{t("discover.feedEmpty")}</EmptyState>
-        )}
-      </section>
-    </div>
+    <li className="m-card overflow-hidden">
+      {href ? (
+        <Link href={href} onClick={onOpen} className="native-pressable block p-3">
+          {text}
+        </Link>
+      ) : (
+        <div className="p-3">{text}</div>
+      )}
+      {children ? <div className="flex gap-1 px-1 pb-1">{children}</div> : null}
+    </li>
   );
 }
 
-function RecoCard({
-  row,
-  href,
-  kindLabel,
-  onOpen,
-  onRefuse,
-  refuseLabel,
-}: {
-  row: Row;
-  href: string;
-  kindLabel: string;
-  onOpen: () => void;
-  onRefuse: () => void;
-  refuseLabel: string;
-}) {
+export default function DiscoverPage() {
+  const { t } = useI18n();
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const publicPots = useBff<unknown>("/contributions/public?limit=24");
+  const feed = useBff<unknown>("/contributions/feed?limit=20");
+  const pots = useBff<unknown>("/recommendations/contributions?limit=12");
+  const tontines = useBff<unknown>("/recommendations/tontines?limit=12");
+  const invitees = useBff<unknown>("/recommendations/invitees?limit=8");
+
+  const sources = [publicPots, feed, pots, tontines, invitees];
+  const loading = sources.some((s) => s.loading);
+  // Chaque source est tolérante : seule la panne de toutes est signalée.
+  const failed = sources.every((s) => s.error) ? publicPots.error : null;
+
+  const publicList = list(publicPots.data).filter((r) => r.id);
+  const feedList = list(feed.data).filter((r) => r.id);
+  const potList = list(pots.data).filter((r) => r.id && !hidden.has(r.id));
+  const tontineList = list(tontines.data).filter((r) => r.id && !hidden.has(r.id));
+  const inviteeList = list(invitees.data).filter((r) => r.userId && !hidden.has(r.userId));
+
+  const track = (type: RecoTargetType, row: Row, eventType: "click" | "refuse" | "invite_sent") => {
+    const id = row.userId ?? row.id!;
+    void trackRecoEvent({
+      targetType: type,
+      targetId: id,
+      eventType,
+      servedScore: row.score,
+      algorithm: row.algorithm ?? (type === "user" ? "adamic_adar" : undefined),
+    });
+    if (eventType !== "click") setHidden((prev) => new Set(prev).add(id));
+  };
+
+  const share = async (name: string) => {
+    const circle = await bffFetch<{
+      registerUrl?: string;
+      portalUrl?: string;
+      share?: { url?: string };
+    }>("/referral/me/cercle").catch(() => null);
+    const url =
+      circle?.registerUrl ||
+      circle?.share?.url ||
+      circle?.portalUrl ||
+      `${window.location.origin}/app/contributions`;
+    const result = await africaNativeShare({
+      text: name ? t("m.home_invitee_share_named", { a: name }) : t("m.home_invitee_share_generic"),
+      url,
+    });
+    if (result === "copied") pushToast(t("viral.copied"), "ok");
+  };
+
+  const refuseButton = (type: RecoTargetType, row: Row) => (
+    <MButton variant="text" onClick={() => track(type, row, "refuse")}>
+      {t("m.discover_refuse")}
+    </MButton>
+  );
+
+  const section = (title: string, children: React.ReactNode[]) =>
+    children.length > 0 ? (
+      <section>
+        <SectionHeader title={title} />
+        <ul className="space-y-2">{children}</ul>
+      </section>
+    ) : null;
+
   return (
-    <div className="rounded-2.5xl border border-ink/[0.06] bg-surface p-4 shadow-soft">
-      <div className="flex items-start justify-between gap-2">
-        <Link
-          href={href}
-          onClick={onOpen}
-          className="min-w-0 flex-1 hover:text-brand-800"
-        >
-          <p className="font-semibold text-ink">
-            {row.title ?? row.name ?? kindLabel}
-          </p>
-          <p className="mt-1 line-clamp-2 text-xs text-ink-mute">
-            {row.reason ?? row.description ?? ""}
-          </p>
-        </Link>
-        <Badge>{kindLabel}</Badge>
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-ink-mute">
-        {row.algorithm ? <span>{row.algorithm}</span> : null}
-        {row.score != null ? (
-          <span>· {(Number(row.score) * 100).toFixed(0)}%</span>
-        ) : null}
-        <button
-          type="button"
-          onClick={onRefuse}
-          className="ml-auto font-semibold text-ink-mute hover:text-rose-700"
-        >
-          {refuseLabel}
-        </button>
-      </div>
+    <div className="mx-auto max-w-2xl space-y-1">
+      <TopAppBar title={t("m.discover_title")} back="/app/profile" />
+
+      {loading ? <CardSkeletons /> : null}
+      {failed ? <Notice tone="error">{failed}</Notice> : null}
+
+      {section(
+        t("m.discover_public"),
+        publicList.map((r) => (
+          <Card key={r.id} title={r.title ?? r.name ?? r.id!} subtitle={r.country} href={`/app/contributions/${r.id}`} />
+        )),
+      )}
+      {section(
+        t("m.parity_d_discover_feed"),
+        feedList.map((r) => (
+          <Card key={r.id} title={r.title ?? r.name ?? r.id!} subtitle={r.country ?? r.category ?? r.description} href={`/app/contributions/${r.id}`} />
+        )),
+      )}
+      {section(
+        t("m.discover_pots"),
+        potList.map((r) => (
+          <Card key={r.id} title={r.title ?? r.id!} subtitle={r.reason ?? r.description} href={`/app/contributions/${r.id}`} onOpen={() => track("contribution", r, "click")}>
+            {refuseButton("contribution", r)}
+          </Card>
+        )),
+      )}
+      {section(
+        t("m.discover_tontines"),
+        tontineList.map((r) => (
+          <Card key={r.id} title={r.title ?? r.name ?? r.id!} subtitle={r.reason ?? r.description} href={`/app/tontines/${r.id}`} onOpen={() => track("tontine", r, "click")}>
+            {refuseButton("tontine", r)}
+          </Card>
+        )),
+      )}
+      {section(
+        t("m.discover_invitees"),
+        inviteeList.map((r) => {
+          const name = r.fullName ?? r.displayLabel ?? "";
+          return (
+            <Card key={r.userId} title={name || t("common.member")} subtitle={r.reason}>
+              <MButton variant="text" onClick={() => track("user", r, "invite_sent")}>
+                {t("m.discover_mark_invited")}
+              </MButton>
+              {refuseButton("user", r)}
+              <MButton variant="text" onClick={() => void share(name)}>
+                {t("m.referral_share")}
+              </MButton>
+            </Card>
+          );
+        }),
+      )}
     </div>
   );
 }
