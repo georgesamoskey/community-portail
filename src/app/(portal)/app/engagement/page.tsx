@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import Link from "next/link";
 import { useSession } from "next-auth/react";
 import { useI18n } from "@/lib/i18n/context";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { useBff } from "@/lib/use-bff";
 import { useAction } from "@/lib/use-action";
 import { normalizeList } from "@/lib/portal-api";
@@ -14,7 +15,6 @@ import {
   Badge,
   Btn,
   EmptyState,
-  PageHeader,
   Panel,
 } from "@/lib/ui";
 
@@ -206,22 +206,9 @@ export default function EngagementPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t("engagement.title")}
-        description={t("engagement.desc")}
-        actions={
-          <Btn
-            variant="secondary"
-            onClick={() => {
-              void me.refresh();
-              void challenges.refresh();
-              void board.refresh();
-              void streaks.refresh();
-            }}
-          >
-            {t("common.refresh")}
-          </Btn>
-        }
+      <TopAppBar
+        title={t("m.profile_menu_rewards_title")}
+        back="/app/profile"
       />
 
       {(action.error || action.success) && (

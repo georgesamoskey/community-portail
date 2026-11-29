@@ -9,21 +9,19 @@ import { useAction } from "@/lib/use-action";
 import { normalizeList } from "@/lib/portal-api";
 import {
   Alert,
-  Badge,
   Btn,
   EmptyState,
   Field,
   inputClass,
   money,
-  PageHeader,
   Panel,
   SegmentedTabs,
-  statusTone,
 } from "@/lib/ui";
 import { markChecklist } from "@/lib/retention";
 import { useI18n } from "@/lib/i18n/context";
 import { memberUserId, tontinePermissions } from "@/lib/tontine";
 import { TopAppBar } from "@/components/mobile/top-app-bar";
+import { AscaPanel, type AscaOverview } from "@/components/mobile/asca-panel";
 import { TontinePayScreen } from "@/components/mobile/tontine-pay-screen";
 import {
   InvitationBanner,
@@ -36,7 +34,6 @@ import { MemberTrustBadge } from "@/components/member-trust-badge";
 import { useTrustBatch } from "@/lib/use-trust-batch";
 import { memberDisplayName } from "@/lib/member-display";
 import { MmPayFields } from "@/components/mm-pay-fields";
-import { OperatorPicker } from "@/components/operator-picker";
 import { InviteLinkPanel } from "@/components/invite-link-panel";
 import {
   marketDial,
@@ -99,31 +96,6 @@ type TontineDetail = {
   order?: string[];
 };
 
-type AscaLoan = {
-  id?: string;
-  status?: string;
-  principal?: number;
-  amountOwed?: number;
-  penaltyAccrued?: number;
-  borrowerUserId?: string;
-  payoutId?: string | null;
-};
-
-type AscaOverview = {
-  fundTotal?: number;
-  fundAvailable?: number;
-  socialFundTotal?: number;
-  totalShares?: number;
-  currency?: string;
-  loans?: AscaLoan[];
-  accounts?: Array<{
-    id?: string;
-    userId?: string;
-    balance?: number;
-    shares?: number;
-  }>;
-  settings?: { allowWelfare?: boolean };
-};
 
 export default function TontineDetailPage() {
   const params = useParams();
@@ -210,13 +182,7 @@ export default function TontineDetailPage() {
     Array<{ id?: string; firstName?: string; lastName?: string; email?: string }>
   >([]);
   const [paying, setPaying] = useState(false);
-  const [payerUserId, setPayerUserId] = useState("");
   const [disburseRound, setDisburseRound] = useState<number | null>(null);
-  const [disburseAscaLoanId, setDisburseAscaLoanId] = useState<string | null>(
-    null,
-  );
-  const [repayAscaLoanId, setRepayAscaLoanId] = useState<string | null>(null);
-  const [repayAscaAmount, setRepayAscaAmount] = useState("");
   const [disburseMethod, setDisburseMethod] = useState("mobile_money");
   const [disbursePhone, setDisbursePhone] = useState("");
   const [disburseProvider, setDisburseProvider] = useState("");
@@ -226,21 +192,7 @@ export default function TontineDetailPage() {
   const [roundIndexView, setRoundIndexView] = useState<number | null>(null);
   const [roundPayments, setRoundPayments] = useState<unknown[]>([]);
   const [roundPayouts, setRoundPayouts] = useState<unknown[]>([]);
-  const [loanAmount, setLoanAmount] = useState("");
-  const [loanPurpose, setLoanPurpose] = useState("");
   const [tab, setTab] = useState<"overview" | "rounds" | "people" | "setup">("rounds");
-  const [ascaDepositAmount, setAscaDepositAmount] = useState("");
-  const [ascaDepositMode, setAscaDepositMode] = useState<"cash" | "mm">("cash");
-  const [ascaDepositPhone, setAscaDepositPhone] = useState("");
-  const [ascaDepositProvider, setAscaDepositProvider] = useState("");
-  const [ascaOpenNext, setAscaOpenNext] = useState(true);
-  const [ascaCloseMm, setAscaCloseMm] = useState(false);
-  const [shareOutDest, setShareOutDest] = useState<
-    Record<string, { provider: string; phone: string }>
-  >({});
-  const [welfareUserId, setWelfareUserId] = useState("");
-  const [welfareAmount, setWelfareAmount] = useState("");
-  const [welfareNote, setWelfareNote] = useState("");
   const dial = payMarket.country ? marketDial(payMarket.country) : "";
 
   useEffect(() => {
@@ -257,7 +209,6 @@ export default function TontineDetailPage() {
   useEffect(() => {
     if (!dial) return;
     setDisbursePhone((value) => retargetPhone(value, dial));
-    setAscaDepositPhone((value) => retargetPhone(value, dial));
   }, [dial]);
 
   useEffect(() => {
@@ -433,7 +384,7 @@ export default function TontineDetailPage() {
     );
 
   const disburse = () => {
-    if (disburseRound == null && !disburseAscaLoanId) return;
+    if (disburseRound == null) return;
     const destination =
       disburseMethod === "mobile_money"
         ? { provider: railSlug(disburseProvider), phone: disbursePhone }
@@ -444,28 +395,6 @@ export default function TontineDetailPage() {
               bankName: "Banque",
               accountHolder: "Bénéficiaire",
             };
-    if (disburseAscaLoanId) {
-      void action.mutate(
-        `/tontines/${id}/asca/loans/${disburseAscaLoanId}/disburse`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            method: disburseMethod === "bank_transfer" ? "cash" : disburseMethod,
-            destination,
-            reason: "Décaissement prêt ASCA",
-          }),
-        },
-        {
-          success: "Demande de décaissement prêt créée",
-          onDone: () => {
-            setDisburseAscaLoanId(null);
-            void asca.refresh();
-            reload();
-          },
-        },
-      );
-      return;
-    }
     void action.mutate(
       `/tontines/${id}/rounds/${disburseRound}/disburse`,
       {
@@ -504,38 +433,6 @@ export default function TontineDetailPage() {
       />
     );
   }
-
-  const requestLoan = () =>
-    void action.mutate(
-      `/tontines/${id}/asca/loans`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          principal: Number(loanAmount),
-          purpose: loanPurpose.trim() || undefined,
-        }),
-      },
-      {
-        success: t("m.asca_loan_status_requested"),
-        onDone: () => {
-          setLoanAmount("");
-          setLoanPurpose("");
-          void asca.refresh();
-        },
-      },
-    );
-
-  const defaultLoan = (loanId: string) => {
-    if (!confirm(`${t("m.asca_mark_default")} ?`)) return;
-    void action.mutate(
-      `/tontines/${id}/asca/loans/${loanId}/default`,
-      { method: "POST" },
-      {
-        success: t("m.asca_loan_status_defaulted"),
-        onDone: () => void asca.refresh(),
-      },
-    );
-  };
 
   return (
     <div className="space-y-6">
@@ -665,524 +562,25 @@ export default function TontineDetailPage() {
           })()}
 
           {ton.type === "asca" && (
-            <Panel title="Fonds ASCA">
-              <div className="flex flex-wrap gap-3 text-sm">
-                <Badge>
-                  Total :{" "}
-                  {money(
-                    asca.data?.fundTotal,
-                    displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                  )}
-                </Badge>
-                <Badge tone="info">
-                  Disponible :{" "}
-                  {money(
-                    asca.data?.fundAvailable,
-                    displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                  )}
-                </Badge>
-                <Badge>
-                  Fonds social :{" "}
-                  {money(
-                    asca.data?.socialFundTotal,
-                    displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                  )}
-                </Badge>
-                <Badge tone="info">
-                  Parts : {asca.data?.totalShares ?? "—"}
-                </Badge>
-              </div>
-              {asca.loading && (
-                <p className="mt-2 text-xs text-brand-600">{t("common.loading")}</p>
-              )}
-              {asca.error && (
-                <div className="mt-2">
-                  <Alert>{asca.error}</Alert>
-                </div>
-              )}
-              <div className="mt-4 flex flex-wrap items-end gap-3">
-                <div className="min-w-[10rem] flex-1">
-                  <Field label="Montant dépôt">
-                    <input
-                      className={inputClass}
-                      type="number"
-                      min={1}
-                      value={ascaDepositAmount}
-                      onChange={(e) => setAscaDepositAmount(e.target.value)}
-                    />
-                  </Field>
-                </div>
-                <Field label="Mode">
-                  <select
-                    className={inputClass}
-                    value={ascaDepositMode}
-                    onChange={(e) =>
-                      setAscaDepositMode(e.target.value as "cash" | "mm")
-                    }
-                  >
-                    <option value="cash">Cash</option>
-                    <option value="mm">Mobile Money</option>
-                  </select>
-                </Field>
-                {ascaDepositMode === "mm" && (
-                  <MmPayFields
-                    country={payMarket.country || ton.country || ""}
-                    capability="collection"
-                    provider={ascaDepositProvider}
-                    onProvider={setAscaDepositProvider}
-                    phone={ascaDepositPhone}
-                    onPhone={setAscaDepositPhone}
-                  />
-                )}
-                <Btn
-                  disabled={
-                    action.busy ||
-                    Number(ascaDepositAmount) <= 0 ||
-                    (ascaDepositMode === "mm" &&
-                      (!ascaDepositProvider || !ascaDepositPhone))
-                  }
-                  onClick={() => {
-                    if (ascaDepositMode === "mm") {
-                      void action.mutate(
-                        `/tontines/${id}/asca/deposits/mobile-money`,
-                        {
-                          method: "POST",
-                          body: JSON.stringify({
-                            amount: Number(ascaDepositAmount),
-                            provider: railSlug(ascaDepositProvider),
-                            payerPhone: ascaDepositPhone,
-                          }),
-                        },
-                        {
-                          success: "Dépôt MM initié — validez sur le téléphone",
-                          onDone: () => {
-                            setAscaDepositAmount("");
-                            void asca.refresh();
-                          },
-                        },
-                      );
-                      return;
-                    }
-                    void action.mutate(
-                      `/tontines/${id}/asca/deposits`,
-                      {
-                        method: "POST",
-                        body: JSON.stringify({
-                          amount: Number(ascaDepositAmount),
-                        }),
-                      },
-                      {
-                        success: "Dépôt ASCA enregistré",
-                        onDone: () => {
-                          setAscaDepositAmount("");
-                          void asca.refresh();
-                        },
-                      },
-                    );
-                  }}
-                >
-                  {ascaDepositMode === "mm" ? "Déposer MM" : "Déposer cash"}
-                </Btn>
-              </div>
-
-              {perms.isAdmin &&
-                asca.data?.settings?.allowWelfare !== false && (
-                  <div className="mt-4 flex flex-wrap items-end gap-3 border-t border-ink/[0.06] pt-4">
-                    <p className="w-full text-xs font-semibold text-ink">
-                      Fonds social (welfare)
-                    </p>
-                    <Field label="Bénéficiaire (userId)">
-                      <input
-                        className={inputClass}
-                        value={welfareUserId}
-                        onChange={(e) => setWelfareUserId(e.target.value)}
-                        placeholder="uuid membre"
-                      />
-                    </Field>
-                    <Field label="Montant">
-                      <input
-                        className={inputClass}
-                        type="number"
-                        min={1}
-                        value={welfareAmount}
-                        onChange={(e) => setWelfareAmount(e.target.value)}
-                      />
-                    </Field>
-                    <Field label="Note">
-                      <input
-                        className={inputClass}
-                        value={welfareNote}
-                        onChange={(e) => setWelfareNote(e.target.value)}
-                      />
-                    </Field>
-                    <Btn
-                      disabled={
-                        action.busy ||
-                        !welfareUserId ||
-                        Number(welfareAmount) <= 0
-                      }
-                      onClick={() =>
-                        void action.mutate(
-                          `/tontines/${id}/asca/welfare`,
-                          {
-                            method: "POST",
-                            body: JSON.stringify({
-                              beneficiaryUserId: welfareUserId,
-                              amount: Number(welfareAmount),
-                              note: welfareNote || undefined,
-                            }),
-                          },
-                          {
-                            success: "Aide fonds social versée",
-                            onDone: () => {
-                              setWelfareAmount("");
-                              setWelfareNote("");
-                              void asca.refresh();
-                            },
-                          },
-                        )
-                      }
-                    >
-                      Verser welfare
-                    </Btn>
-                  </div>
-                )}
-
-              {perms.isAdmin && (
-                <div className="mt-4 space-y-3 border-t border-ink/[0.06] pt-4">
-                  <label className="flex items-center gap-2 text-xs text-ink-mute">
-                    <input
-                      type="checkbox"
-                      checked={ascaOpenNext}
-                      onChange={(e) => setAscaOpenNext(e.target.checked)}
-                    />
-                    Ouvrir le cycle suivant
-                  </label>
-                  <label className="flex items-center gap-2 text-xs text-ink-mute">
-                    <input
-                      type="checkbox"
-                      checked={ascaCloseMm}
-                      onChange={(e) => setAscaCloseMm(e.target.checked)}
-                    />
-                    Share-out via Mobile Money
-                  </label>
-                  {ascaCloseMm && (
-                    <div className="space-y-2">
-                      <p className="text-xs text-ink-mute">
-                        Destinations MM par membre (parts / solde)
-                      </p>
-                      {(asca.data?.accounts ?? []).map((a) => (
-                        <div
-                          key={a.userId}
-                          className="grid gap-2 sm:grid-cols-3 text-sm"
-                        >
-                          <span className="text-xs text-ink-mute">
-                            {labelForUserId(a.userId)} ·{" "}
-                            {money(
-                              a.balance,
-                              displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                            )}{" "}
-                            · {a.shares ?? 0} parts
-                          </span>
-                          <OperatorPicker
-                            providers={disburseProviderList}
-                            value={shareOutDest[a.userId ?? ""]?.provider ?? ""}
-                            onChange={(key) =>
-                              setShareOutDest((prev) => ({
-                                ...prev,
-                                [a.userId ?? ""]: {
-                                  provider: key,
-                                  phone: prev[a.userId ?? ""]?.phone ?? "",
-                                },
-                              }))
-                            }
-                          />
-                          <input
-                            className={inputClass}
-                            placeholder={payMarket.country ? marketDial(payMarket.country) : "+"}
-                            value={shareOutDest[a.userId ?? ""]?.phone ?? ""}
-                            onChange={(e) =>
-                              setShareOutDest((prev) => ({
-                                ...prev,
-                                [a.userId ?? ""]: {
-                                  provider:
-                                    prev[a.userId ?? ""]?.provider ?? "",
-                                  phone: e.target.value,
-                                },
-                              }))
-                            }
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <Btn
-                    variant="secondary"
-                    disabled={action.busy}
-                    onClick={() => {
-                      if (!confirm("Clôturer le cycle ASCA ?")) return;
-                      const destinations = ascaCloseMm
-                        ? Object.entries(shareOutDest)
-                            .filter(([, d]) => d.provider && d.phone)
-                            .map(([userId, d]) => ({
-                              userId,
-                              provider: railSlug(d.provider),
-                              phone: d.phone,
-                            }))
-                        : undefined;
-                      void action.mutate(
-                        `/tontines/${id}/asca/close-cycle`,
-                        {
-                          method: "POST",
-                          body: JSON.stringify({
-                            openNext: ascaOpenNext,
-                            disbursementMethod: ascaCloseMm
-                              ? "mobile_money"
-                              : "cash",
-                            destinations,
-                          }),
-                        },
-                        {
-                          success: ascaCloseMm
-                            ? "Cycle clôturé — payouts MM créés"
-                            : "Cycle ASCA clôturé",
-                          onDone: reload,
-                        },
-                      );
-                    }}
-                  >
-                    Clôturer le cycle
-                  </Btn>
-                </div>
-              )}
-              {perms.isAdmin &&
-                (asca.data?.loans ?? []).some(
-                  (l) => (l.status ?? "").toLowerCase() === "requested",
-                ) && (
-                  <div className="mt-4 space-y-2">
-                    <p className="text-xs font-semibold text-ink">
-                      Prêts en attente
-                    </p>
-                    {(asca.data?.loans ?? [])
-                      .filter(
-                        (l) => (l.status ?? "").toLowerCase() === "requested",
-                      )
-                      .map((loan) => (
-                        <div
-                          key={loan.id}
-                          className="flex flex-wrap items-center gap-2 text-sm"
-                        >
-                          <span>
-                            {labelForUserId(loan.borrowerUserId)} ·{" "}
-                            {money(
-                              loan.principal,
-                              displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                            )}
-                          </span>
-                          <Btn
-                            disabled={action.busy || !loan.id}
-                            onClick={() =>
-                              void action.mutate(
-                                `/tontines/${id}/asca/loans/${loan.id}/decide`,
-                                {
-                                  method: "POST",
-                                  body: JSON.stringify({ approve: true }),
-                                },
-                                {
-                                  success: "Prêt approuvé",
-                                  onDone: () => void asca.refresh(),
-                                },
-                              )
-                            }
-                          >
-                            Approuver
-                          </Btn>
-                          <Btn
-                            variant="secondary"
-                            disabled={action.busy || !loan.id}
-                            onClick={() =>
-                              void action.mutate(
-                                `/tontines/${id}/asca/loans/${loan.id}/decide`,
-                                {
-                                  method: "POST",
-                                  body: JSON.stringify({ approve: false }),
-                                },
-                                {
-                                  success: "Prêt rejeté",
-                                  onDone: () => void asca.refresh(),
-                                },
-                              )
-                            }
-                          >
-                            Rejeter
-                          </Btn>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              {ton.status === "active" && perms.isMember && !perms.isInvited ? (
-                <div className="mt-4 space-y-2 border-t border-ink/[0.06] pt-4">
-                  <p className="text-sm font-semibold text-ink">
-                    {t("m.asca_loan_request_title")}
-                  </p>
-                  <input className="m-input" inputMode="numeric" aria-label={t("m.asca_amount_label", { a: displayCurrency(asca.data?.currency ?? ton.currency, ton.country) })} placeholder={t("m.asca_amount_label", { a: displayCurrency(asca.data?.currency ?? ton.currency, ton.country) })} value={loanAmount} onChange={(e) => setLoanAmount(e.target.value.replace(/\D/g, ""))} />
-                  <input className="m-input" aria-label={t("pots.reason")} placeholder={t("pots.reason")} value={loanPurpose} onChange={(e) => setLoanPurpose(e.target.value)} />
-                  <Btn disabled={action.busy || !(Number(loanAmount) > 0)} onClick={requestLoan}>
-                    {t("m.asca_request_loan")}
-                  </Btn>
-                </div>
-              ) : null}
-              {perms.isAdmin &&
-                (asca.data?.loans ?? [])
-                  .filter((l) => ["approved", "disbursed", "repaying"].includes((l.status ?? "").toLowerCase()))
-                  .map((loan) => (
-                    <div key={`default-${loan.id}`} className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-                      <span>
-                        {labelForUserId(loan.borrowerUserId)} · {money(loan.amountOwed ?? loan.principal, displayCurrency(asca.data?.currency ?? ton.currency, ton.country))} · {t(`m.asca_loan_status_${(loan.status ?? "").toLowerCase()}`)}
-                      </span>
-                      <Btn variant="danger" className="text-xs" disabled={action.busy || !loan.id} onClick={() => defaultLoan(loan.id!)}>
-                        {t("m.asca_mark_default")}
-                      </Btn>
-                    </div>
-                  ))}
-              {(asca.data?.loans ?? []).some((l) => {
-                  const st = (l.status ?? "").toLowerCase();
-                  return st === "disbursed" || st === "repaying";
-                }) && (
-                  <div className="mt-4 space-y-2">
-                    <p className="text-xs font-semibold text-ink">
-                      Remboursements (capital + intérêts)
-                    </p>
-                    {(asca.data?.loans ?? [])
-                      .filter((l) => {
-                        const st = (l.status ?? "").toLowerCase();
-                        return st === "disbursed" || st === "repaying";
-                      })
-                      .map((loan) => (
-                        <div
-                          key={`repay-${loan.id}`}
-                          className="flex flex-wrap items-center gap-2 text-sm"
-                        >
-                          <span>
-                            {labelForUserId(loan.borrowerUserId)} · dû{" "}
-                            {money(
-                              loan.amountOwed ?? loan.principal,
-                              displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                            )}
-                          </span>
-                          <Btn
-                            variant="secondary"
-                            disabled={action.busy || !loan.id}
-                            onClick={() => {
-                              const amount = Number(
-                                loan.amountOwed ?? loan.principal ?? 0,
-                              );
-                              if (!loan.id || amount <= 0) return;
-                              void action.mutate(
-                                `/tontines/${id}/asca/loans/${loan.id}/repay`,
-                                {
-                                  method: "POST",
-                                  body: JSON.stringify({
-                                    amount,
-                                    method: "cash",
-                                  }),
-                                },
-                                {
-                                  success: "Remboursement cash enregistré",
-                                  onDone: () => void asca.refresh(),
-                                },
-                              );
-                            }}
-                          >
-                            Cash (solde)
-                          </Btn>
-                          <Btn
-                            disabled={action.busy || !loan.id}
-                            onClick={() => {
-                              setRepayAscaLoanId(loan.id ?? null);
-                              setRepayAscaAmount(
-                                String(
-                                  loan.amountOwed ?? loan.principal ?? "",
-                                ),
-                              );
-                            }}
-                          >
-                            Mobile Money
-                          </Btn>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              {perms.isAdmin &&
-                (asca.data?.loans ?? []).some(
-                  (l) =>
-                    (l.status ?? "").toLowerCase() === "approved" && !l.payoutId,
-                ) && (
-                  <div className="mt-4 space-y-2">
-                    <p className="text-xs font-semibold text-ink">
-                      Prêts à décaisser
-                    </p>
-                    {(asca.data?.loans ?? [])
-                      .filter(
-                        (l) =>
-                          (l.status ?? "").toLowerCase() === "approved" &&
-                          !l.payoutId,
-                      )
-                      .map((loan) => (
-                        <div
-                          key={`disburse-${loan.id}`}
-                          className="flex flex-wrap items-center gap-2 text-sm"
-                        >
-                          <span>
-                            {labelForUserId(loan.borrowerUserId)} ·{" "}
-                            {money(
-                              loan.principal,
-                              displayCurrency(asca.data?.currency ?? ton.currency, ton.country),
-                            )}
-                          </span>
-                          <Btn
-                            variant="secondary"
-                            disabled={action.busy || !loan.id}
-                            onClick={() =>
-                              void action.mutate(
-                                `/tontines/${id}/asca/loans/${loan.id}/disburse`,
-                                {
-                                  method: "POST",
-                                  body: JSON.stringify({ method: "cash" }),
-                                },
-                                {
-                                  success: "Prêt décaissé (cash)",
-                                  onDone: () => void asca.refresh(),
-                                },
-                              )
-                            }
-                          >
-                            Cash
-                          </Btn>
-                          <Btn
-                            disabled={action.busy || !loan.id}
-                            onClick={() => {
-                              setDisburseAscaLoanId(loan.id ?? null);
-                              setDisburseMethod("mobile_money");
-                            }}
-                          >
-                            Mobile Money
-                          </Btn>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              {(asca.data?.loans ?? []).some(
-                (l) =>
-                  (l.status ?? "").toLowerCase() === "approved" && !!l.payoutId,
-              ) && (
-                <p className="mt-3 text-xs text-ink-mute">
-                  Décaissement MM en cours d’approbation / exécution via Payouts.
-                </p>
-              )}
-            </Panel>
+            <AscaPanel
+              tontineId={id}
+              currency={displayCurrency(ton.currency, ton.country)}
+              country={payMarket.country || ton.country || ""}
+              active={ton.status?.toLowerCase() === "active"}
+              isMember={perms.isMember && !perms.isInvited}
+              isAdmin={perms.isAdmin}
+              userId={userId}
+              memberIds={members
+                .filter((m) => ["accepted", "active"].includes((m.status ?? "").toLowerCase()))
+                .map(memberUserId)
+                .filter(Boolean)}
+              labelFor={labelForUserId}
+              overview={asca.data}
+              loading={asca.loading}
+              error={asca.error}
+              onChanged={reload}
+            />
           )}
-
 
           <SegmentedTabs
             value={tab}
@@ -1276,15 +674,6 @@ export default function TontineDetailPage() {
                           </p>
                           </div>
                         </div>
-                        {uid ? (
-                          <Btn
-                            variant="ghost"
-                            className="text-xs"
-                            onClick={() => setPayerUserId(uid)}
-                          >
-                            {t("tontines.selectPayer")}
-                          </Btn>
-                        ) : null}
                       </li>
                     );
                   })}
@@ -1580,95 +969,7 @@ export default function TontineDetailPage() {
             </Panel>
           )}
 
-          {disburseAscaLoanId != null && (
-            <Panel title="Décaissement prêt ASCA (Mobile Money)">
-              <MmPayFields
-                country={payMarket.country || ton.country || ""}
-                capability="disbursement"
-                provider={disburseProvider}
-                onProvider={setDisburseProvider}
-                phone={disbursePhone}
-                onPhone={setDisbursePhone}
-              />
-              <div className="mt-4 flex gap-2">
-                <Btn
-                  disabled={
-                    action.busy || !disburseProvider || !disbursePhone
-                  }
-                  onClick={() => {
-                    setDisburseMethod("mobile_money");
-                    disburse();
-                  }}
-                >
-                  Demander le payout MM
-                </Btn>
-                <Btn
-                  variant="ghost"
-                  onClick={() => setDisburseAscaLoanId(null)}
-                >
-                  {t("common.close")}
-                </Btn>
-              </div>
-            </Panel>
-          )}
 
-          {repayAscaLoanId != null && (
-            <Panel title="Remboursement prêt ASCA (Mobile Money)">
-              <div className="grid gap-3">
-                <Field label="Montant">
-                  <input
-                    className={inputClass}
-                    value={repayAscaAmount}
-                    onChange={(e) => setRepayAscaAmount(e.target.value)}
-                    type="number"
-                  />
-                </Field>
-                <MmPayFields
-                  country={payMarket.country || ton.country || ""}
-                  capability="collection"
-                  provider={disburseProvider}
-                  onProvider={setDisburseProvider}
-                  phone={disbursePhone}
-                  onPhone={setDisbursePhone}
-                />
-              </div>
-              <div className="mt-4 flex gap-2">
-                <Btn
-                  disabled={
-                    action.busy ||
-                    !disburseProvider ||
-                    !disbursePhone ||
-                    Number(repayAscaAmount) <= 0
-                  }
-                  onClick={() =>
-                    void action.mutate(
-                      `/tontines/${id}/asca/loans/${repayAscaLoanId}/repay/mobile-money`,
-                      {
-                        method: "POST",
-                        body: JSON.stringify({
-                          amount: Number(repayAscaAmount),
-                          provider: railSlug(disburseProvider),
-                          payerPhone: disbursePhone,
-                        }),
-                      },
-                      {
-                        success: "Paiement MM initié — validez sur le téléphone",
-                        onDone: () => {
-                          setRepayAscaLoanId(null);
-                          void asca.refresh();
-                        },
-                      },
-                    )
-                  }
-                >
-                  Payer via Mobile Money
-                </Btn>
-                <Btn variant="ghost" onClick={() => setRepayAscaLoanId(null)}>
-                  {t("common.close")}
-                </Btn>
-              </div>
-            </Panel>
-          )}
             </div>
           )}
         </>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { bffFetch } from "@/lib/bff-fetch";
 import { useBff } from "@/lib/use-bff";
 import { useAction } from "@/lib/use-action";
@@ -13,7 +14,6 @@ import {
   Badge,
   Btn,
   EmptyState,
-  PageHeader,
   statusTone,
 } from "@/lib/ui";
 import { MemberAvatar } from "@/components/member-avatar";
@@ -133,13 +133,13 @@ export default function InvitationsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t("invitations.title")}
-        description={t("invitations.desc")}
+      <TopAppBar
+        title={t("m.parity_a_invitations_title")}
+        back="/app/profile"
         actions={
-          <Btn variant="secondary" onClick={() => void active.refresh()}>
-            {active.refreshing ? "…" : t("common.refresh")}
-          </Btn>
+          <button type="button" aria-label={t("common.refresh")} onClick={() => void active.refresh()} className="inline-flex h-12 w-12 items-center justify-center text-xl">
+            ↻
+          </button>
         }
       />
 
@@ -252,7 +252,11 @@ export default function InvitationsPage() {
                   ) : null}
                 </div>
                 {inv.status ? (
-                  <Badge tone={statusTone(inv.status)}>{inv.status}</Badge>
+                  <Badge tone={statusTone(inv.status)}>
+                    {["pending", "accepted", "cancelled", "expired"].includes(inv.status.toLowerCase())
+                      ? t(`m.parity_a_invitations_status_${inv.status.toLowerCase()}`)
+                      : inv.status}
+                  </Badge>
                 ) : null}
               </div>
               <div className="mt-3 flex flex-wrap gap-2">

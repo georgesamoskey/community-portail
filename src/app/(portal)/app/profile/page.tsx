@@ -1,169 +1,158 @@
 "use client";
 
-import Link from "next/link";
+/** `ProfileSummary` (app Android). */
+
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { useLogout } from "@/lib/offline/use-logout";
 import { useI18n } from "@/lib/i18n/context";
 import { useBff } from "@/lib/use-bff";
-import { bffFetch, BffError } from "@/lib/bff-fetch";
+import { inviteRouteFromText } from "@/lib/deep-links";
+import { pushToast } from "@/components/native-ux";
 import { MemberAvatar } from "@/components/member-avatar";
-import { MobileHero, SettingsRow } from "@/components/mobile-iso";
 import { LocaleSwitcher } from "@/components/locale-switcher";
-import { ThemeSwitcher } from "@/components/native-plus";
-import { countryLabel } from "@/lib/country-flag";
-import { normalizeCountry } from "@/lib/i18n/config";
+import { QrScanner, ThemeSwitcher } from "@/components/native-plus";
+import { Icon, MenuRow, SettingsSection } from "@/components/mobile/settings";
 
-type Profile = Record<string, unknown>;
+type Me = {
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+  phoneNumber?: string;
+  phoneVerified?: boolean;
+  avatar?: string | null;
+  profile?: { avatar?: string | null };
+};
+
+const CLIP_WATCH = "akiba-clip-watch";
 
 export default function ProfileHubPage() {
   const { t } = useI18n();
+  const router = useRouter();
   const { data: session } = useSession();
-  const { logout } = useLogout();
-  const engagement = useBff<{
-    currentStreak?: number;
-    level?: number;
-    totalPoints?: number;
-    streakAtRisk?: boolean;
-  }>("/engagement/me");
-  const [profile, setProfile] = useState<Profile | null>(null);
+  const { logout, busy } = useLogout();
+  const me = useBff<Me>("/users/me");
+  const engagement = useBff<{ currentStreak?: number; streakAtRisk?: boolean }>(
+    "/engagement/me",
+  );
+  const [clipWatch, setClipWatch] = useState(true);
+  const [canScan, setCanScan] = useState(false);
+  const [scanning, setScanning] = useState(false);
 
   useEffect(() => {
-    void (async () => {
-      for (const path of ["/users/me", "/users/profile", "/auth/me"]) {
-        try {
-          const data = await bffFetch<Profile>(path);
-          setProfile(data);
-          return;
-        } catch (e) {
-          if (e instanceof BffError && (e.status === 404 || e.status === 403)) {
-            continue;
-          }
-          return;
-        }
-      }
-    })();
+    setClipWatch(localStorage.getItem(CLIP_WATCH) !== "0");
+    setCanScan("BarcodeDetector" in window);
   }, []);
 
-  const nested =
-    profile && typeof profile.profile === "object" && profile.profile
-      ? (profile.profile as Record<string, unknown>)
-      : {};
-  const first = String(
-    profile?.firstName ?? nested.firstName ?? session?.user?.name ?? "",
-  );
-  const last = String(profile?.lastName ?? nested.lastName ?? "");
-  const fullName =
-    `${first} ${last}`.trim() ||
+  const name =
+    `${me.data?.firstName ?? ""} ${me.data?.lastName ?? ""}`.trim() ||
     session?.user?.name ||
-    session?.user?.preferred_username ||
-    t("common.member");
-  const phone = String(profile?.phone ?? profile?.phoneNumber ?? "");
-  const email = String(profile?.email ?? session?.user?.email ?? "");
-  const avatarPath = String(profile?.avatar ?? nested.avatar ?? "");
-  const countryRaw = String(
-    profile?.country ?? nested.country ?? nested.countryCode ?? "",
-  );
-  const countryCode = countryRaw ? normalizeCountry(countryRaw) : null;
+    t("m.profile_default_user_name");
+  const phone = me.data?.phone ?? me.data?.phoneNumber ?? "";
+  const streak = engagement.data?.currentStreak ?? 0;
 
   return (
-    <div className="space-y-4 pb-10">
-      <MobileHero className="!rounded-b-[1.75rem] text-center">
-        <div className="mx-auto w-fit rounded-full ring-4 ring-white/30">
+    <div className="mx-auto max-w-2xl space-y-3">
+      <section className="mobile-trust-gradient -mx-4 -mt-6 rounded-b-3xl px-5 py-6 text-center text-white sm:-mx-6 md:mx-0 md:mt-0 md:rounded-3xl">
+        <div className="mx-auto flex w-fit rounded-full ring-4 ring-white/30">
           <MemberAvatar
-            name={fullName}
-            avatarUrl={avatarPath || null}
+            name={name}
+            avatarUrl={me.data?.avatar ?? me.data?.profile?.avatar}
             size="lg"
-            className="!h-24 !w-24 !text-2xl !rounded-full ring-0"
+            className="!h-24 !w-24 !text-2xl"
           />
         </div>
-        <h1 className="mt-3 font-display text-xl font-bold">{fullName}</h1>
-        {countryCode ? (
-          <p className="mt-1 text-sm text-white/85">
-            {countryLabel(countryCode, { withDial: true })}
+        <h1 className="mt-3 text-xl font-bold">{name}</h1>
+        {phone ? <p className="mt-1 text-sm text-white/85">{phone}</p> : null}
+        {streak > 0 ? (
+          <p className="mt-2 inline-block rounded-full bg-white/15 px-3 py-1 text-xs font-semibold">
+            {t("m.home_summary_streak", { a: streak })}
           </p>
         ) : null}
-        {phone ? <p className="mt-1 text-sm text-white/80">{phone}</p> : null}
-        {email ? <p className="text-xs text-white/70">{email}</p> : null}
-      </MobileHero>
+      </section>
 
-      {(engagement.data?.currentStreak != null ||
-        engagement.data?.level != null) && (
-        <div className="rounded-2xl border border-ink/[0.06] bg-surface p-4 shadow-soft">
-          <p className="text-sm font-bold text-ink">
-            {t("home.streakDays", {
-              n: engagement.data?.currentStreak ?? 0,
-            })}
-          </p>
-          {engagement.data?.level != null ? (
-            <p className="mt-1 text-xs text-ink-mute">
-              {t("home.levelPts", {
-                level: engagement.data.level,
-                pts: engagement.data.totalPoints ?? 0,
-              })}
-            </p>
-          ) : null}
-          {engagement.data?.streakAtRisk ? (
-            <Link
-              href="/app/engagement"
-              className="mt-2 inline-block text-xs font-bold text-brand-600"
-            >
-              {t("home.protectStreak")}
-            </Link>
-          ) : null}
-        </div>
-      )}
+      {engagement.data?.streakAtRisk ? (
+        <button
+          type="button"
+          onClick={() => router.push("/app/engagement")}
+          className="min-h-12 w-full rounded-full bg-[var(--secondary-container)] text-sm font-semibold text-[color:var(--on-secondary-container)]"
+        >
+          {t("m.engagement_protect_streak")}
+        </button>
+      ) : null}
 
-      <div className="overflow-hidden rounded-2xl border border-ink/[0.06] bg-surface shadow-soft">
-        <SettingsRow
-          href="/app/profile/edit"
-          title={t("profile.menuEdit")}
-          subtitle={t("profile.menuEditHint")}
+      <SettingsSection title={t("m.profile_section_account")}>
+        <MenuRow icon="edit" href="/app/profile/edit" title={t("m.profile_menu_edit_title")} subtitle={t("m.profile_menu_edit_subtitle")} />
+        <MenuRow icon="phone" href="/app/profile/edit#phone" title={t("m.profile_menu_phone_number_title")} subtitle={phone || undefined} />
+        <MenuRow icon="id" href="/app/profile/edit#kyc" title={t("m.profile_menu_identity_title")} subtitle={t("m.profile_menu_identity_subtitle")} />
+      </SettingsSection>
+
+      <SettingsSection title={t("m.profile_section_activity")}>
+        <MenuRow icon="explore" href="/app/discover" title={t("m.profile_menu_discover_title")} subtitle={t("m.profile_menu_discover_subtitle")} />
+        <MenuRow icon="pay" href="/app/payments" title={t("m.profile_menu_pay_title")} subtitle={t("m.profile_menu_pay_subtitle")} />
+        <MenuRow icon="people" href="/app/tontines" title={t("m.profile_menu_tontines_title")} subtitle={t("m.profile_menu_tontines_subtitle")} />
+        <MenuRow icon="trophy" href="/app/engagement" title={t("m.profile_menu_rewards_title")} subtitle={t("m.profile_menu_rewards_subtitle")} />
+        <MenuRow icon="report" href="/app/reports" title={t("m.profile_menu_reports_title")} subtitle={t("m.profile_menu_reports_subtitle")} />
+        <MenuRow icon="gift" href="/app/referral" title={t("m.profile_menu_referral_title")} subtitle={t("m.profile_menu_referral_subtitle")} />
+        <MenuRow icon="mail" href="/app/invitations" title={t("m.parity_a_menu_invitations_title")} subtitle={t("m.parity_a_menu_invitations_subtitle")} />
+        {canScan ? (
+          <MenuRow icon="qr" onClick={() => setScanning(true)} title={t("m.scan_qr_cta")} subtitle={t("m.scan_qr_subtitle")} />
+        ) : null}
+      </SettingsSection>
+
+      <SettingsSection title={t("m.profile_section_preferences")}>
+        <MenuRow icon="bell" href="/app/notifications" title={t("m.profile_menu_alerts_inbox_title")} subtitle={t("m.profile_menu_alerts_inbox_subtitle")} />
+        <MenuRow icon="tune" href="/app/profile/edit#alerts" title={t("m.profile_menu_alerts_prefs_title")} subtitle={t("m.profile_menu_alerts_prefs_subtitle")} />
+        <MenuRow icon="language" title={t("m.language")} trailing={<LocaleSwitcher compact showCountry={false} />} />
+        <MenuRow icon="palette" title={t("m.theme_title")} trailing={<ThemeSwitcher compact />} />
+        <MenuRow
+          icon="paste"
+          title={t("m.clipboard_watch_title")}
+          subtitle={t(clipWatch ? "m.clipboard_watch_on" : "m.clipboard_watch_off")}
+          trailing={
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label={t("m.clipboard_watch_title")}
+              className="h-5 w-5 accent-[#3c4a99]"
+              checked={clipWatch}
+              onChange={(e) => {
+                localStorage.setItem(CLIP_WATCH, e.target.checked ? "1" : "0");
+                setClipWatch(e.target.checked);
+              }}
+            />
+          }
         />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow
-          href="/app/profile/edit#kyc"
-          title={t("profile.kycTitle")}
-          subtitle={String(profile?.kycStatus ?? "—")}
-        />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow href="/app/tontines" title={t("nav.tontines")} />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow href="/app/engagement" title={t("nav.engagement")} />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow href="/app/referral" title={t("nav.referral")} />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow href="/app/support" title={t("nav.support")} />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow href="/app/reports" title={t("nav.reports")} />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow href="/app/notifications" title={t("nav.notifications")} />
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow
-          href="/app/profile/native"
-          title={t("native.labTitle")}
-          subtitle={t("native.labHint")}
-        />
-        <div className="h-px bg-ink/[0.06]" />
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <div>
-            <p className="text-sm font-semibold text-ink">{t("common.language")}</p>
-            <p className="text-xs text-ink-mute">{t("profile.menuLangHint")}</p>
-          </div>
-          <LocaleSwitcher compact showCountry={false} />
-        </div>
-        <div className="h-px bg-ink/[0.06]" />
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <p className="text-sm font-semibold text-ink">{t("native.theme")}</p>
-          <ThemeSwitcher compact />
-        </div>
-        <div className="h-px bg-ink/[0.06]" />
-        <SettingsRow
-          title={t("nav.logout")}
-          danger
-          onClick={() => void logout()}
-        />
-      </div>
+        <MenuRow icon="tune" href="/app/profile/native" title={t("m.settings")} subtitle={t("m.profile_menu_settings_subtitle")} />
+      </SettingsSection>
+
+      <SettingsSection title={t("m.profile_section_help")}>
+        <MenuRow icon="help" href="/app/support" title={t("m.profile_menu_help_title")} subtitle={t("m.profile_menu_help_subtitle")} />
+        <MenuRow icon="support" href="/app/support" title={t("m.profile_menu_tickets_title")} subtitle={t("m.profile_menu_tickets_subtitle")} />
+      </SettingsSection>
+
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          if (window.confirm(t("m.profile_logout_dialog_message"))) void logout();
+        }}
+        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-full border border-[#c0392b]/50 text-sm font-semibold text-[#c0392b]"
+      >
+        <Icon name="logout" className="h-5 w-5" />
+        {t("m.profile_logout_button")}
+      </button>
+
+      <QrScanner
+        open={scanning}
+        onClose={() => setScanning(false)}
+        onResult={(value) => {
+          const route = inviteRouteFromText(value, [window.location.host]);
+          if (route) router.push(route);
+          else pushToast(t("m.scan_qr_invalid"), "warn");
+        }}
+      />
     </div>
   );
 }

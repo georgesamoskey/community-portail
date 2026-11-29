@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBff } from "@/lib/use-bff";
 import { useI18n } from "@/lib/i18n/context";
 import { normalizeList } from "@/lib/portal-api";
@@ -103,6 +103,9 @@ export function ViralGrowthCard({ engagement }: { engagement?: EngagementMe | nu
     "/engagement/me/challenges",
   );
   const [redeemBusy, setRedeemBusy] = useState(false);
+  // Connu du seul navigateur : lu après le montage (rendu serveur identique).
+  const [nativeShareReady, setNativeShareReady] = useState(false);
+  useEffect(() => setNativeShareReady(canNativeShare()), []);
 
   const accepted =
     referral.data?.acceptedCount ??
@@ -437,7 +440,7 @@ export function ViralGrowthCard({ engagement }: { engagement?: EngagementMe | nu
         ) : null}
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {canNativeShare() ? (
+          {nativeShareReady ? (
             <Btn
               variant="secondary"
               onClick={() =>

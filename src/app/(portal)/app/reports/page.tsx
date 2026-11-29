@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { useBff } from "@/lib/use-bff";
 import { useAction } from "@/lib/use-action";
 import { bffApi } from "@/lib/bff";
@@ -14,7 +15,6 @@ import {
   EmptyState,
   Field,
   inputClass,
-  PageHeader,
   Panel,
   statusTone,
 } from "@/lib/ui";
@@ -115,13 +115,13 @@ export default function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t("reports.title")}
-        description={t("reports.desc")}
+      <TopAppBar
+        title={t("m.profile_menu_reports_title")}
+        back="/app/profile"
         actions={
-          <Btn variant="secondary" onClick={() => void list.refresh()}>
-            {t("common.refresh")}
-          </Btn>
+          <button type="button" aria-label={t("common.refresh")} onClick={() => void list.refresh()} className="inline-flex h-12 w-12 items-center justify-center text-xl">
+            ↻
+          </button>
         }
       />
 

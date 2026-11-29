@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
+import { useRouter } from "next/navigation";
+import { CardSkeletons, EmptyState, IconBell } from "@/components/mobile/material";
+import { Notice } from "@/components/mobile/mm-form";
+import { Icon, type IconName } from "@/components/mobile/settings";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { bffFetch, BffError } from "@/lib/bff-fetch";
 import { useBff } from "@/lib/use-bff";
 import { normalizeList, type NotificationRow } from "@/lib/portal-api";
 import { formatDateTime } from "@/lib/ui";
 import { cx } from "@/lib/cx";
-import { SkeletonList } from "@/components/native-pro";
 
 function invitationCodeOf(n: NotificationRow): string | null {
   const direct = n.data?.invitationCode;
@@ -27,6 +31,16 @@ function tontineIdOf(n: NotificationRow): string | null {
   return n.data?.tontineId ?? null;
 }
 
+/** Icône et teinte par famille de notification (`iconAndColorFor`). */
+function toneOf(type?: string): { icon: IconName; className: string } {
+  const key = type?.toLowerCase() ?? "";
+  if (key.includes("message") || key.includes("chat")) return { icon: "mail", className: "bg-[#5b9fd4]/20 text-[#337ab7]" };
+  if (key.includes("invitation")) return { icon: "people", className: "bg-[#d4a017]/20 text-[#8a6910]" };
+  if (key.includes("payout")) return { icon: "pay", className: "bg-[#d4a017]/20 text-[#a07810]" };
+  if (key.includes("cotisation") || key.includes("payment") || key.includes("tontine")) return { icon: "pay", className: "bg-brand-50 text-brand-600" };
+  return { icon: "bell", className: "bg-[#0e9aa7]/15 text-mint-700" };
+}
+
 function isUnread(n: NotificationRow): boolean {
   if (n.read === true || n.isRead === true || n.readAt) return false;
   return true;
@@ -34,6 +48,7 @@ function isUnread(n: NotificationRow): boolean {
 
 export default function NotificationsPage() {
   const { t } = useI18n();
+  const router = useRouter();
   const list = useBff<{ items?: NotificationRow[] } | NotificationRow[]>(
     "/notifications?page=1&limit=40",
   );
@@ -158,115 +173,97 @@ export default function NotificationsPage() {
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-ink">
-            {t("notifications.title")}
-          </h1>
-          <p className="mt-1 text-sm text-ink-mute">
-            {count > 0
-              ? t("notifications.unread", { n: count })
-              : t("notifications.allRead")}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={mutating || count === 0}
-            onClick={() => void markAll()}
-            className="rounded-xl border border-ink/[0.1] bg-surface px-3 py-1.5 text-sm font-semibold disabled:opacity-40"
-          >
-            {t("notifications.markAll")}
-          </button>
-          <button
-            type="button"
-            disabled={mutating}
-            onClick={() => void purgeOld()}
-            className="rounded-xl border border-ink/[0.1] bg-surface px-3 py-1.5 text-sm font-semibold text-ink-soft disabled:opacity-40"
-          >
-            {t("notifications.purge")}
-          </button>
-          <button
-            type="button"
-            onClick={() => void refreshAll()}
-            className="rounded-xl border border-ink/[0.1] bg-surface px-3 py-1.5 text-sm font-semibold"
-          >
-            {t("common.refresh")}
-          </button>
-        </div>
-      </div>
+  const openNotification = (n: NotificationRow) => {
+    if (isUnread(n)) {
+      void bffFetch(`/notifications/${n.id}/read`, { method: "PUT" })
+        .then(refreshAll)
+        .catch(() => undefined);
+    }
+    const data = n.data ?? {};
+    if (data.contributionId) router.push(`/app/contributions/${data.contributionId}`);
+    else if (data.tontineId) router.push(`/app/tontines/${data.tontineId}`);
+  };
 
-      {(err || list.error) && (
-        <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          {err ?? list.error}
-        </p>
-      )}
+  const barButton = "inline-flex h-12 w-11 items-center justify-center disabled:opacity-40";
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-2.5">
+      <TopAppBar
+        title={t("m.notifications_screen_title")}
+        back="/app"
+        actions={
+          <>
+            {count > 0 ? (
+              <button type="button" disabled={mutating} aria-label={t("m.notifications_mark_all_read")} onClick={() => void markAll()} className={barButton}>
+                <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="m18 7-1.41-1.41-6.34 6.34 1.41 1.41L18 7zm4.24-1.41L11.66 16.17 7.48 12l-1.41 1.41L11.66 19l12-12-1.42-1.41zM.41 13.41 6 19l1.41-1.41L1.83 12 .41 13.41z" />
+                </svg>
+              </button>
+            ) : null}
+            <button type="button" disabled={mutating} aria-label={t("m.parity_a_notif_purge_action")} onClick={() => void purgeOld()} className={barButton}>
+              <svg className="h-6 w-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                <path d="M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z" />
+              </svg>
+            </button>
+            <Link href="/app/profile/edit#alerts" aria-label={t("m.profile_menu_alerts_prefs_title")} className={barButton}>
+              <Icon name="tune" />
+            </Link>
+          </>
+        }
+      />
+
+      {err || list.error ? <Notice tone="error">{err ?? list.error}</Notice> : null}
 
       {list.loading && !items.length ? (
-        <SkeletonList />
+        <CardSkeletons n={4} />
       ) : items.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-brand-200 p-8 text-center text-sm text-brand-700/70">
-          {t("notifications.empty")}
-        </div>
+        <EmptyState
+          icon={IconBell}
+          title={t("m.notifications_empty")}
+          description={t("m.notifications_empty_description")}
+          action={
+            <button type="button" onClick={() => void refreshAll()} className="min-h-12 px-4 text-sm font-semibold text-brand-500">
+              {t("common.refresh")}
+            </button>
+          }
+        />
       ) : (
-        <ul className="divide-y divide-brand-100 overflow-hidden rounded-2xl border border-brand-100 bg-surface/80 shadow-soft">
+        <ul className="space-y-2.5">
           {items.map((n) => {
             const unreadRow = isUnread(n);
             const invite = isContributionInvite(n);
             const tontineId = tontineIdOf(n);
             const code = invitationCodeOf(n);
             return (
-              <li
-                key={n.id}
-                className={cx(
-                  "flex flex-col gap-3 px-4 py-3",
-                  unreadRow && "bg-brand-50/60",
-                )}
-              >
-                <div>
-                  <p className="font-medium text-brand-900">
-                    {n.title ?? n.type ?? t("notifications.fallback")}
-                  </p>
-                  <p className="mt-1 text-sm text-brand-700/80">
-                    {n.message ?? n.body ?? "—"}
-                  </p>
-                  <p className="mt-1 text-xs text-brand-500">
-                    {n.createdAt ? formatDateTime(n.createdAt) : ""}
-                  </p>
-                </div>
-                {invite ? (
-                  <div className="flex flex-wrap gap-2">
+              <li key={n.id} className={cx("m-card p-3.5", unreadRow && "!bg-brand-50")}>
+                <button type="button" onClick={() => openNotification(n)} className="flex w-full items-start gap-3 text-left">
+                  <span className={cx("flex h-10 w-10 shrink-0 items-center justify-center rounded-full", toneOf(n.type).className)}>
+                    <Icon name={toneOf(n.type).icon} className="h-5 w-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className={cx("block text-sm text-ink", unreadRow ? "font-bold" : "font-medium")}>
+                      {n.title ?? t("notifications.fallback")}
+                    </span>
+                    <span className="mt-0.5 block text-sm text-ink-mute">{n.message ?? n.body}</span>
+                    <span className="mt-1 block text-xs text-ink-faint">
+                      {n.createdAt ? formatDateTime(n.createdAt) : ""}
+                    </span>
+                  </span>
+                  {unreadRow ? <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full bg-brand-500" /> : null}
+                </button>
+                {invite || tontineId ? (
+                  <div className="mt-2 flex flex-wrap gap-2 pl-[3.25rem]">
                     <button
                       type="button"
                       disabled={mutating}
-                      onClick={() => void acceptInvitation(n)}
-                      className="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                      onClick={() => void (invite ? acceptInvitation(n) : acceptTontine(tontineId!, n.id))}
+                      className="min-h-11 rounded-full bg-brand-500 px-4 text-sm font-semibold text-white disabled:opacity-40"
                     >
-                      {t("invite.accept")}
+                      {t(mutating ? "m.parity_a_invitations_accepting" : "m.parity_a_invitations_accept")}
                     </button>
                     <Link
-                      href={code ? `/invite/${encodeURIComponent(code)}` : "/app/invitations"}
-                      className="rounded-xl border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-800"
-                    >
-                      {t("invitations.openInvite")}
-                    </Link>
-                  </div>
-                ) : null}
-                {tontineId ? (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={mutating}
-                      onClick={() => void acceptTontine(tontineId, n.id)}
-                      className="rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
-                    >
-                      {t("tontines.acceptInvite")}
-                    </button>
-                    <Link
-                      href={`/app/tontines/${tontineId}`}
-                      className="rounded-xl border border-brand-200 px-4 py-2 text-sm font-semibold text-brand-800"
+                      href={invite ? (code ? `/invite/${encodeURIComponent(code)}` : "/app/invitations") : `/app/tontines/${tontineId}`}
+                      className="inline-flex min-h-11 items-center px-3 text-sm font-semibold text-brand-500"
                     >
                       {t("invitations.openInvite")}
                     </Link>

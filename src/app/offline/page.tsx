@@ -7,11 +7,10 @@ import { haptic } from "@/lib/native";
 
 export default function OfflinePage() {
   const { t } = useI18n();
-  const [online, setOnline] = useState(
-    typeof navigator === "undefined" ? false : navigator.onLine,
-  );
+  const [online, setOnline] = useState(false);
 
   useEffect(() => {
+    setOnline(navigator.onLine);
     const go = () => {
       setOnline(true);
       haptic("success");

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { useBff } from "@/lib/use-bff";
 import { normalizeList } from "@/lib/portal-api";
 import { trackRecoEvent } from "@/lib/reco-track";
@@ -137,9 +138,9 @@ export default function DiscoverPage() {
 
   return (
     <div className="space-y-8">
-      <PageHeader
-        title={t("discover.title")}
-        description={t("discover.desc")}
+      <TopAppBar
+        title={t("m.profile_menu_discover_title")}
+        back="/app/profile"
       />
 
       <section className="space-y-3">

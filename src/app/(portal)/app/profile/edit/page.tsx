@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useI18n } from "@/lib/i18n/context";
+import { TopAppBar } from "@/components/mobile/top-app-bar";
 import { bffFetch, BffError } from "@/lib/bff-fetch";
 import { useAction } from "@/lib/use-action";
 import { useBff } from "@/lib/use-bff";
@@ -12,7 +13,6 @@ import {
   Btn,
   Field,
   inputClass,
-  PageHeader,
   Panel,
 } from "@/lib/ui";
 import {
@@ -167,6 +167,18 @@ export default function ProfilePage() {
     );
   };
 
+  // Le menu du profil vise une section (`#phone`, `#kyc`, `#alerts`) qui
+  // n'existe qu'après le chargement du compte.
+  useEffect(() => {
+    const target = window.location.hash.slice(1);
+    if (!target) return;
+    const timer = window.setTimeout(
+      () => document.getElementById(target)?.scrollIntoView(),
+      900,
+    );
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const saveNotif = () => {
     void action.mutate(
       "/notifications/settings",
@@ -227,13 +239,13 @@ export default function ProfilePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={t("profile.menuEdit")}
-        description={t("profile.menuEditHint")}
+      <TopAppBar
+        title={t("m.profile_edit_title")}
+        back="/app/profile"
         actions={
-          <Btn variant="secondary" onClick={() => void loadProfile()}>
-            {t("common.refresh")}
-          </Btn>
+          <button type="button" aria-label={t("common.refresh")} onClick={() => void loadProfile()} className="inline-flex h-12 w-12 items-center justify-center text-xl">
+            ↻
+          </button>
         }
       />
 
@@ -252,7 +264,7 @@ export default function ProfilePage() {
       )}
 
       {profile && (
-        <Panel title={t("profile.identity")}>
+        <Panel title={t("profile.identity")} id="phone" className="scroll-mt-20">
           {source && (
             <p className="mb-3 text-xs uppercase tracking-wide text-brand-500">
               {t("profile.source")} {source}
@@ -351,7 +363,7 @@ export default function ProfilePage() {
         </Panel>
       )}
 
-      <Panel title={t("profile.notifSettings")}>
+      <Panel title={t("profile.notifSettings")} id="alerts" className="scroll-mt-20">
         {notifSettings.loading && (
           <p className="text-sm text-brand-600">{t("common.loading")}</p>
         )}
@@ -432,7 +444,7 @@ export default function ProfilePage() {
         ) : null}
       </Panel>
 
-      <Panel title={t("profile.kycTitle")}>
+      <Panel title={t("profile.kycTitle")} id="kyc" className="scroll-mt-20">
         <p className="mb-2 text-sm text-ink-mute">
           {t("profile.kycHint")}{" "}
           <strong>{String(profile?.kycStatus ?? "none")}</strong>
