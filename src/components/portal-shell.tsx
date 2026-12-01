@@ -36,6 +36,16 @@ import {
   type DockIcon,
 } from "@/components/portal-dock-icons";
 
+/**
+ * Contourne une erreur d'hydratation de React (#418) : le contenu de la page
+ * arrive parfois après le début de l'hydratation. S'il est un enfant direct
+ * d'une balise, React reprend cette balise et se décale dans le HTML. Résolu
+ * dans un composant intermédiaire, la reprise reste sans effet sur le DOM.
+ */
+function PageSlot({ children }: { children: React.ReactNode }) {
+  return children;
+}
+
 export function PortalShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -319,7 +329,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
           )}
         >
           {!isChat ? <OfflineQueuePanel /> : null}
-          {children}
+          <PageSlot>{children}</PageSlot>
         </main>
       </PullToRefresh>
 
